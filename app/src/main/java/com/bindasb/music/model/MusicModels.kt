@@ -47,7 +47,8 @@ data class StreamHomeSection(
     val title: String,
     val subtitle: String,
     val source: AudioSourceType,
-    val tracks: List<AudioTrack>
+    val tracks: List<AudioTrack>,
+    val queryHint: String = ""
 )
 
 enum class EnergyCurve(val key: String, val label: String) {

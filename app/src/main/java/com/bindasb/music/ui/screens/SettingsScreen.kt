@@ -170,7 +170,7 @@ fun SettingsScreen(
         item {
             FrostedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Bindas Music v1.2.0", style = MaterialTheme.typography.titleLarge)
+                    Text("Bindas Music v1.3.0", style = MaterialTheme.typography.titleLarge)
                     Text("Created by Bhupati Sahu (Bindas B)", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                     Text(
                         "Native multi-source ad-free streaming (JioSaavn + YouTube Music with SmartReplace fallback), local library, Playlist-as-Code YAML mixes, waveform scrubber, LRCLIB lyrics, and offline CRDT sync.",

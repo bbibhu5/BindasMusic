@@ -125,6 +125,31 @@ class MusicPlayerController(context: Context) {
         playAt(startIndex.coerceIn(0, tracks.lastIndex), crossfadeSec, scope ?: boundScope, forceSmartReplace = false)
     }
 
+    fun addPlayNext(track: AudioTrack) {
+        if (queue.isEmpty() || currentIndex < 0) {
+            playQueue(listOf(track), 0, track.sourceType.label, lastCrossfadeSec, boundScope)
+            return
+        }
+        val mutable = queue.toMutableList()
+        val insertAt = (currentIndex + 1).coerceIn(0, mutable.size)
+        mutable.add(insertAt, track)
+        queue = mutable
+    }
+
+    fun removeFromQueue(index: Int) {
+        if (index !in queue.indices || index == currentIndex) return
+        val mutable = queue.toMutableList()
+        mutable.removeAt(index)
+        if (index < currentIndex) currentIndex -= 1
+        queue = mutable
+    }
+
+    fun jumpToQueueIndex(index: Int) {
+        if (index in queue.indices) {
+            playAt(index, lastCrossfadeSec, boundScope, forceSmartReplace = false)
+        }
+    }
+
     fun playAt(
         index: Int,
         crossfadeSec: Int = lastCrossfadeSec,

@@ -14,20 +14,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,20 +52,29 @@ import com.bindasb.music.ui.theme.FrostedCard
 @Composable
 fun LibraryScreen(
     tracks: List<AudioTrack>,
+    likedTracks: List<AudioTrack>,
+    likedIds: Set<String>,
     currentTrackId: String?,
     hasAudioPermission: Boolean,
     onRequestPermission: () -> Unit,
     onRefresh: () -> Unit,
     onPlayTrack: (List<AudioTrack>, Int) -> Unit,
+    onToggleLike: (AudioTrack) -> Unit,
+    onPlayNext: (AudioTrack) -> Unit,
     onOpenMixes: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    val filtered = remember(tracks, query) {
-        if (query.isBlank()) tracks
-        else tracks.filter {
+    var showLikedOnly by remember { mutableStateOf(false) }
+    var showAllExpanded by remember { mutableStateOf(false) }
+
+    val baseList = if (showLikedOnly) likedTracks else tracks
+    val filtered = remember(baseList, query) {
+        if (query.isBlank()) baseList
+        else baseList.filter {
             it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true)
         }
     }
+    val displayed = if (showAllExpanded || query.isNotBlank()) filtered else filtered.take(25)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -75,9 +88,9 @@ fun LibraryScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Bindas Music", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground)
+                    Text("Local & Liked", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground)
                     Text(
-                        "${tracks.size} local tracks · Wavefold Engine",
+                        "${tracks.size} local · ${likedTracks.size} liked songs",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -88,7 +101,7 @@ fun LibraryScreen(
             }
         }
 
-        if (!hasAudioPermission) {
+        if (!hasAudioPermission && !showLikedOnly) {
             item {
                 FrostedCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -103,10 +116,25 @@ fun LibraryScreen(
                         Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = ExpressivePink)
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Allow Audio Library Access", style = MaterialTheme.typography.titleMedium)
-                            Text("Tap to scan songs from your phone's storage.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Tap to scan songs & downloaded tracks on your phone.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = !showLikedOnly,
+                    onClick = { showLikedOnly = false },
+                    label = { Text("Device Songs (${tracks.size})") }
+                )
+                FilterChip(
+                    selected = showLikedOnly,
+                    onClick = { showLikedOnly = true },
+                    label = { Text("Liked Songs (${likedTracks.size})") }
+                )
             }
         }
 
@@ -159,23 +187,44 @@ fun LibraryScreen(
             item {
                 Spacer(Modifier.height(24.dp))
                 Text(
-                    "No local audio tracks found yet. Add songs to /Music or open the Stream tab for YouTube Music, Spotify, or JioSaavn.",
+                    if (showLikedOnly) "No liked songs yet. Tap the heart icon on any song to save it here."
+                    else "No local audio tracks found yet. Download songs from the Stream tab or add audio to /Music.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         } else {
-            itemsIndexed(filtered, key = { _, item -> item.id }) { idx, track ->
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (showLikedOnly) "Liked Songs (${filtered.size})" else "All Local Songs (${filtered.size})",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    if (!showAllExpanded && filtered.size > 25) {
+                        TextButton(onClick = { showAllExpanded = true }) {
+                            Text("View All")
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            itemsIndexed(displayed, key = { idx, item -> "lib_${idx}_${item.id}" }) { idx, track ->
                 val isCurrent = track.id == currentTrackId
+                val isLiked = track.id in likedIds
                 FrostedCard(
                     modifier = Modifier.fillMaxWidth(),
                     tint = if (isCurrent) MaterialTheme.colorScheme.primary else null,
                     onClick = { onPlayTrack(filtered, idx) }
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -197,25 +246,34 @@ fun LibraryScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 track.title,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
                                 color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                "${track.artist} · ${track.estimatedBpm} BPM",
+                                "${track.artist} · ${track.formattedDuration}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(track.formattedDuration, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Box(
-                            modifier = Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        IconButton(onClick = { onToggleLike(track) }, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = "Like",
+                                tint = if (isLiked) ExpressivePink else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(onClick = { onPlayNext(track) }, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                Icons.Rounded.PlaylistPlay,
+                                contentDescription = "Play Next",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
                 }

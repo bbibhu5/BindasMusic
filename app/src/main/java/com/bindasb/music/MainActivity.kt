@@ -70,12 +70,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import coil.compose.AsyncImage
+import com.bindasb.music.data.LikedSongsStore
 import com.bindasb.music.data.LocalMusicRepository
 import com.bindasb.music.data.LocalRemoteServer
 import com.bindasb.music.data.MusicSettings
 import com.bindasb.music.data.PluginRegistry
 import com.bindasb.music.data.StreamResolverService
 import com.bindasb.music.data.ThemePreferences
+import com.bindasb.music.data.TrackDownloader
 import com.bindasb.music.data.YamlMixEngine
 import com.bindasb.music.model.AudioTrack
 import com.bindasb.music.model.StreamHomeSection
@@ -149,13 +151,30 @@ private fun BindasMusicRoot(
     var selectedTab by remember { mutableStateOf(MusicTab.STREAM) }
     var playerExpanded by remember { mutableStateOf(false) }
     var tracks by remember { mutableStateOf<List<AudioTrack>>(emptyList()) }
+    var likedTracks by remember { mutableStateOf<List<AudioTrack>>(emptyList()) }
+    var downloadingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var downloadedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var homeSections by remember { mutableStateOf<List<StreamHomeSection>>(emptyList()) }
     var isLoadingHome by remember { mutableStateOf(true) }
     var mixes by remember { mutableStateOf<List<YamlMixConfig>>(emptyList()) }
     var plugins by remember { mutableStateOf(PluginRegistry.defaultPlugins) }
 
+    val likedIds = remember(likedTracks) { likedTracks.map { it.id }.toSet() }
+
     fun showMsg(msg: String) {
         scope.launch { snackbarHostState.showSnackbar(msg) }
+    }
+
+    fun toggleLike(track: AudioTrack) {
+        val exists = likedTracks.any { it.id == track.id }
+        val updated = if (exists) {
+            likedTracks.filterNot { it.id == track.id }
+        } else {
+            listOf(track) + likedTracks
+        }
+        likedTracks = updated
+        scope.launch { LikedSongsStore.save(context, updated) }
+        showMsg(if (exists) "Removed from Liked Songs" else "Added ${track.title} to Liked Songs")
     }
 
     fun checkAudioPermission(): Boolean {
@@ -168,6 +187,36 @@ private fun BindasMusicRoot(
     }
 
     var hasPermission by remember { mutableStateOf(checkAudioPermission()) }
+
+    fun downloadTrack(track: AudioTrack) {
+        if (!track.isRemote) {
+            showMsg("Track is already on your device")
+            return
+        }
+        if (track.id in downloadingIds) return
+        downloadingIds = downloadingIds + track.id
+        showMsg("Downloading ${track.title}...")
+        scope.launch {
+            val result = TrackDownloader.downloadTrack(context, track, settings.streamQuality)
+            downloadingIds = downloadingIds - track.id
+            result
+                .onSuccess { path ->
+                    downloadedIds = downloadedIds + track.id
+                    showMsg("Saved to $path")
+                    if (hasPermission) {
+                        tracks = LocalMusicRepository.scanDeviceLibrary(context)
+                    }
+                }
+                .onFailure { err ->
+                    showMsg("Download failed: ${err.message}")
+                }
+        }
+    }
+
+    fun playNextTrack(track: AudioTrack) {
+        controller.addPlayNext(track)
+        showMsg("Playing next: ${track.title}")
+    }
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -214,6 +263,7 @@ private fun BindasMusicRoot(
     }
 
     LaunchedEffect(Unit) {
+        likedTracks = LikedSongsStore.load(context)
         mixes = YamlMixEngine.loadAllMixes()
         isLoadingHome = true
         homeSections = StreamResolverService.loadHomeSections(forceRefresh = false)
@@ -245,9 +295,15 @@ private fun BindasMusicRoot(
                 transitionSpec = { fadeIn() togetherWith fadeOut() },
                 label = "player_switch"
             ) { expanded ->
-                if (expanded && controller.currentTrack != null) {
+                val activeTrack = controller.currentTrack
+                if (expanded && activeTrack != null) {
                     PlayerScreen(
                         controller = controller,
+                        isLiked = activeTrack.id in likedIds,
+                        isDownloading = activeTrack.id in downloadingIds,
+                        isDownloaded = activeTrack.id in downloadedIds,
+                        onToggleLike = ::toggleLike,
+                        onDownloadTrack = ::downloadTrack,
                         onCollapse = { playerExpanded = false },
                         onShowMessage = ::showMsg
                     )
@@ -255,6 +311,10 @@ private fun BindasMusicRoot(
                     when (selectedTab) {
                         MusicTab.STREAM -> StreamingScreen(
                             homeSections = homeSections,
+                            likedTracks = likedTracks,
+                            likedIds = likedIds,
+                            downloadingIds = downloadingIds,
+                            downloadedIds = downloadedIds,
                             currentTrackId = controller.currentTrack?.id,
                             isLoadingHome = isLoadingHome,
                             onRefreshHome = {
@@ -266,10 +326,15 @@ private fun BindasMusicRoot(
                             },
                             onPlayTracks = { list, idx, label ->
                                 controller.playQueue(list, idx, label, settings.crossfadeSec, scope)
-                            }
+                            },
+                            onToggleLike = ::toggleLike,
+                            onDownloadTrack = ::downloadTrack,
+                            onPlayNext = ::playNextTrack
                         )
                         MusicTab.LOCAL -> LibraryScreen(
                             tracks = tracks,
+                            likedTracks = likedTracks,
+                            likedIds = likedIds,
                             currentTrackId = controller.currentTrack?.id,
                             hasAudioPermission = hasPermission,
                             onRequestPermission = ::requestAudioPermission,
@@ -282,6 +347,8 @@ private fun BindasMusicRoot(
                             onPlayTrack = { list, idx ->
                                 controller.playQueue(list, idx, null, settings.crossfadeSec, scope)
                             },
+                            onToggleLike = ::toggleLike,
+                            onPlayNext = ::playNextTrack,
                             onOpenMixes = { selectedTab = MusicTab.MIXES }
                         )
                         MusicTab.MIXES -> MixesScreen(

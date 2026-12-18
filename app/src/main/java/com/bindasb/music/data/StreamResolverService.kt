@@ -24,9 +24,8 @@ import kotlin.math.abs
  * BloomeeTunes-inspired multi-source streaming resolver:
  * - Zero API keys / zero login required
  * - Native JioSaavn + YouTube Music (Piped multi-mirror) resolvers
- * - L1 response cache for home/trending sections (stale-while-revalidate)
- * - In-flight deduplication for stream URL extraction
- * - Cross-source SmartReplace fallback when a track stream fails
+ * - Rich multi-category home feed (20-30 songs per list) + Load More pagination
+ * - L1 response cache + in-flight deduplication + SmartReplace cross-source fallback
  */
 object StreamResolverService {
     private const val USER_AGENT =
@@ -41,13 +40,11 @@ object StreamResolverService {
         "https://pipedapi.r4fo.com"
     )
 
-    // L1 cache for Home sections
     @Volatile
     private var cachedHomeSections: List<StreamHomeSection> = emptyList()
     @Volatile
     private var homeCachedAtMs: Long = 0L
 
-    // In-flight deduplication map (BloomeeTunes MediaResolverService pattern)
     private val inFlightResolutions = ConcurrentHashMap<String, CompletableDeferred<String?>>()
 
     suspend fun loadHomeSections(forceRefresh: Boolean = false): List<StreamHomeSection> = withContext(Dispatchers.IO) {
@@ -58,34 +55,83 @@ object StreamResolverService {
 
         val sections = coroutineScope {
             val jioLaunch = async { fetchJioSaavnLaunchSections() }
+            val hindiHits = async { searchJioSaavn("hindi bollywood top hits", page = 1, limit = 25) }
+            val teluguHits = async { searchJioSaavn("telugu latest hits", page = 1, limit = 25) }
+            val globalPop = async { searchJioSaavn("english pop top hits", page = 1, limit = 25) }
+            val lofiChill = async { searchJioSaavn("lofi chill beats instrumental", page = 1, limit = 25) }
             val ytTrending = async { fetchYouTubeMusicTrending() }
+
             val out = mutableListOf<StreamHomeSection>()
             out.addAll(jioLaunch.await())
+
+            val hindi = hindiHits.await()
+            if (hindi.isNotEmpty()) {
+                out.add(
+                    StreamHomeSection(
+                        id = "cat_hindi",
+                        title = "Bollywood & Hindi Hits",
+                        subtitle = "JioSaavn · ${hindi.size}+ songs",
+                        source = AudioSourceType.JIOSAAVN,
+                        tracks = hindi,
+                        queryHint = "hindi bollywood top hits"
+                    )
+                )
+            }
+
+            val telugu = teluguHits.await()
+            if (telugu.isNotEmpty()) {
+                out.add(
+                    StreamHomeSection(
+                        id = "cat_telugu",
+                        title = "Telugu & South Hits",
+                        subtitle = "JioSaavn · ${telugu.size}+ songs",
+                        source = AudioSourceType.JIOSAAVN,
+                        tracks = telugu,
+                        queryHint = "telugu latest hits"
+                    )
+                )
+            }
+
+            val global = globalPop.await()
+            if (global.isNotEmpty()) {
+                out.add(
+                    StreamHomeSection(
+                        id = "cat_global",
+                        title = "Global & English Pop",
+                        subtitle = "JioSaavn · ${global.size}+ songs",
+                        source = AudioSourceType.JIOSAAVN,
+                        tracks = global,
+                        queryHint = "english pop top hits"
+                    )
+                )
+            }
+
+            val lofi = lofiChill.await()
+            if (lofi.isNotEmpty()) {
+                out.add(
+                    StreamHomeSection(
+                        id = "cat_lofi",
+                        title = "Lo-Fi, Chill & Focus",
+                        subtitle = "Coding & Late-Night Beats",
+                        source = AudioSourceType.JIOSAAVN,
+                        tracks = lofi,
+                        queryHint = "lofi chill beats instrumental"
+                    )
+                )
+            }
+
             val ytTracks = ytTrending.await()
             if (ytTracks.isNotEmpty()) {
                 out.add(
                     StreamHomeSection(
                         id = "yt_trending",
                         title = "YouTube Music Trending",
-                        subtitle = "Top music streams via Piped",
+                        subtitle = "Top streams via Piped",
                         source = AudioSourceType.YOUTUBE_MUSIC,
-                        tracks = ytTracks
+                        tracks = ytTracks,
+                        queryHint = "trending music songs"
                     )
                 )
-            }
-            if (out.isEmpty()) {
-                val fallback = searchJioSaavn("trending top hits")
-                if (fallback.isNotEmpty()) {
-                    out.add(
-                        StreamHomeSection(
-                            id = "jio_fallback",
-                            title = "Trending Hits",
-                            subtitle = "JioSaavn Instant Stream",
-                            source = AudioSourceType.JIOSAAVN,
-                            tracks = fallback
-                        )
-                    )
-                }
             }
             out
         }
@@ -97,22 +143,34 @@ object StreamResolverService {
         sections
     }
 
-    suspend fun searchAll(query: String, filter: AudioSourceType? = null): List<AudioTrack> = withContext(Dispatchers.IO) {
+    suspend fun loadMoreForSection(section: StreamHomeSection, page: Int): List<AudioTrack> = withContext(Dispatchers.IO) {
+        val hint = section.queryHint.ifBlank { section.title }
+        when (section.source) {
+            AudioSourceType.JIOSAAVN -> searchJioSaavn(hint, page = page, limit = 25)
+            AudioSourceType.YOUTUBE_MUSIC -> searchYouTubeMusic("$hint $page")
+            AudioSourceType.LOCAL -> emptyList()
+        }
+    }
+
+    suspend fun searchAll(
+        query: String,
+        filter: AudioSourceType? = null,
+        page: Int = 1
+    ): List<AudioTrack> = withContext(Dispatchers.IO) {
         val clean = query.trim()
         if (clean.isEmpty()) return@withContext emptyList()
         coroutineScope {
             val jioDeferred = if (filter == null || filter == AudioSourceType.JIOSAAVN) {
-                async { searchJioSaavn(clean) }
+                async { searchJioSaavn(clean, page = page, limit = 25) }
             } else null
-            val ytDeferred = if (filter == null || filter == AudioSourceType.YOUTUBE_MUSIC) {
+            val ytDeferred = if (page == 1 && (filter == null || filter == AudioSourceType.YOUTUBE_MUSIC)) {
                 async { searchYouTubeMusic(clean) }
             } else null
 
             val jioList = jioDeferred?.await().orEmpty()
             val ytList = ytDeferred?.await().orEmpty()
 
-            // Interleave results when showing All so both sources surface near the top
-            if (filter == null) {
+            if (filter == null && ytList.isNotEmpty()) {
                 val merged = mutableListOf<AudioTrack>()
                 val max = maxOf(jioList.size, ytList.size)
                 for (i in 0 until max) {
@@ -126,10 +184,6 @@ object StreamResolverService {
         }
     }
 
-    /**
-     * Resolves a fresh playable audio stream URL for [track], sharing in-flight requests
-     * and automatically invoking cross-source SmartReplace if the primary source fails.
-     */
     suspend fun resolvePlayableUrl(
         track: AudioTrack,
         quality: StreamQuality = StreamQuality.HIGH,
@@ -170,7 +224,7 @@ object StreamResolverService {
         val searchQuery = "${track.title} ${track.artist}".trim()
         return when (track.sourceType) {
             AudioSourceType.YOUTUBE_MUSIC -> {
-                val alt = searchJioSaavn(searchQuery).firstOrNull() ?: return null
+                val alt = searchJioSaavn(searchQuery, page = 1, limit = 5).firstOrNull() ?: return null
                 resolveJioSaavnUrl(alt, quality)
             }
             AudioSourceType.JIOSAAVN -> {
@@ -182,52 +236,52 @@ object StreamResolverService {
     }
 
     // -------------------------------------------------------------------------
-    // JioSaavn Native Resolver (Public Web JSON + DES-ECB Media URL Decryption)
+    // JioSaavn Native Resolver
     // -------------------------------------------------------------------------
 
     private fun fetchJioSaavnLaunchSections(): List<StreamHomeSection> {
         val url = "https://www.jiosaavn.com/api.php?__call=webapi.getLaunchData&api_version=4&_format=json&_marker=0&ctx=web6dot0"
-        val body = httpGet(url) ?: return emptyList()
-        val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+        val body = httpGet(url)
+        val json = if (body != null) runCatching { JSONObject(body) }.getOrNull() else null
         val sections = mutableListOf<StreamHomeSection>()
 
-        val trendingArr = json.optJSONArray("new_trending")
-        if (trendingArr != null) {
-            val songs = parseJioSaavnSongArray(trendingArr)
-            if (songs.isNotEmpty()) {
-                sections.add(
-                    StreamHomeSection(
-                        id = "jio_trending",
-                        title = "Trending Now",
-                        subtitle = "JioSaavn Live Charts · 320 kbps",
-                        source = AudioSourceType.JIOSAAVN,
-                        tracks = songs
-                    )
+        val launchTrending = json?.optJSONArray("new_trending")?.let { parseJioSaavnSongArray(it) }.orEmpty()
+        val extraTrending = searchJioSaavn("trending top songs 2026", page = 1, limit = 25)
+        val combinedTrending = (launchTrending + extraTrending).distinctBy { it.id }
+        if (combinedTrending.isNotEmpty()) {
+            sections.add(
+                StreamHomeSection(
+                    id = "jio_trending",
+                    title = "Trending Now",
+                    subtitle = "JioSaavn Live Charts · 320 kbps",
+                    source = AudioSourceType.JIOSAAVN,
+                    tracks = combinedTrending,
+                    queryHint = "trending top songs"
                 )
-            }
+            )
         }
 
-        val albumsArr = json.optJSONArray("new_albums")
-        if (albumsArr != null) {
-            val songs = parseJioSaavnSongArray(albumsArr)
-            if (songs.isNotEmpty()) {
-                sections.add(
-                    StreamHomeSection(
-                        id = "jio_new_releases",
-                        title = "Fresh Releases",
-                        subtitle = "New drops on JioSaavn",
-                        source = AudioSourceType.JIOSAAVN,
-                        tracks = songs
-                    )
+        val launchNew = json?.optJSONArray("new_albums")?.let { parseJioSaavnSongArray(it) }.orEmpty()
+        val extraNew = searchJioSaavn("latest new release songs", page = 1, limit = 25)
+        val combinedNew = (launchNew + extraNew).distinctBy { it.id }
+        if (combinedNew.isNotEmpty()) {
+            sections.add(
+                StreamHomeSection(
+                    id = "jio_new_releases",
+                    title = "Fresh Releases",
+                    subtitle = "New drops on JioSaavn",
+                    source = AudioSourceType.JIOSAAVN,
+                    tracks = combinedNew,
+                    queryHint = "latest new release songs"
                 )
-            }
+            )
         }
         return sections
     }
 
-    private fun searchJioSaavn(query: String): List<AudioTrack> {
+    private fun searchJioSaavn(query: String, page: Int = 1, limit: Int = 25): List<AudioTrack> {
         val q = URLEncoder.encode(query, "UTF-8")
-        val url = "https://www.jiosaavn.com/api.php?p=1&q=$q&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=20&__call=search.getResults"
+        val url = "https://www.jiosaavn.com/api.php?p=$page&q=$q&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=$limit&__call=search.getResults"
         val body = httpGet(url) ?: return emptyList()
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
         val results = json.optJSONArray("results") ?: return emptyList()
@@ -241,7 +295,8 @@ object StreamResolverService {
             val type = item.optString("type", "song")
             if (type.isNotBlank() && type != "song") continue
 
-            val id = item.optString("id"); if (id.isBlank()) continue
+            val id = item.optString("id")
+            if (id.isBlank()) continue
             val title = decodeHtml(item.optString("title", item.optString("song", "Unknown")))
             val more = item.optJSONObject("more_info")
             val encUrl = more?.optString("encrypted_media_url").orEmpty()
@@ -330,14 +385,14 @@ object StreamResolverService {
     }.getOrNull()
 
     // -------------------------------------------------------------------------
-    // YouTube Music Native Resolver (Multi-Mirror Piped API, Zero API Key)
+    // YouTube Music Native Resolver (Multi-Mirror Piped API)
     // -------------------------------------------------------------------------
 
     private fun fetchYouTubeMusicTrending(): List<AudioTrack> {
         for (mirror in pipedMirrors) {
             val body = httpGet("$mirror/trending?region=IN", timeoutMs = 6500) ?: continue
             val arr = runCatching { JSONArray(body) }.getOrNull() ?: continue
-            val tracks = parsePipedItems(arr).take(16)
+            val tracks = parsePipedItems(arr).take(25)
             if (tracks.isNotEmpty()) return tracks
         }
         return emptyList()
@@ -367,7 +422,8 @@ object StreamResolverService {
             }
             if (videoId.isBlank()) continue
 
-            val title = item.optString("title"); if (title.isBlank()) continue
+            val title = item.optString("title")
+            if (title.isBlank()) continue
             val artist = item.optString("uploaderName", "YouTube Music")
                 .removeSuffix(" - Topic")
             val durationSec = item.optLong("duration", 0L).coerceAtLeast(0L)
