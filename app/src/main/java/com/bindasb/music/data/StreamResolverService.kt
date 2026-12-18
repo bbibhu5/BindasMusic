@@ -241,7 +241,7 @@ object StreamResolverService {
             val type = item.optString("type", "song")
             if (type.isNotBlank() && type != "song") continue
 
-            val id = item.optString("id").ifBlank { continue }
+            val id = item.optString("id"); if (id.isBlank()) continue
             val title = decodeHtml(item.optString("title", item.optString("song", "Unknown")))
             val more = item.optJSONObject("more_info")
             val encUrl = more?.optString("encrypted_media_url").orEmpty()
@@ -367,7 +367,7 @@ object StreamResolverService {
             }
             if (videoId.isBlank()) continue
 
-            val title = item.optString("title").ifBlank { continue }
+            val title = item.optString("title"); if (title.isBlank()) continue
             val artist = item.optString("uploaderName", "YouTube Music")
                 .removeSuffix(" - Topic")
             val durationSec = item.optLong("duration", 0L).coerceAtLeast(0L)
