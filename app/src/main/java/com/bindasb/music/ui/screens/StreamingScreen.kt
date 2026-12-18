@@ -1,5 +1,6 @@
 package com.bindasb.music.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -139,6 +140,17 @@ fun StreamingScreen(
 
     LaunchedEffect(sourceFilter) {
         if (query.isNotBlank()) runSearch(query, sourceFilter)
+    }
+
+    BackHandler(enabled = expandedSection != null || hasSearched) {
+        when {
+            expandedSection != null -> expandedSection = null
+            hasSearched -> {
+                query = ""
+                searchResults = emptyList()
+                hasSearched = false
+            }
+        }
     }
 
     // Full-screen Category / List "View All" Screen

@@ -1,5 +1,6 @@
 package com.bindasb.music.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,6 +76,14 @@ fun LibraryScreen(
         }
     }
     val displayed = if (showAllExpanded || query.isNotBlank()) filtered else filtered.take(25)
+
+    BackHandler(enabled = query.isNotBlank() || showAllExpanded || showLikedOnly) {
+        when {
+            query.isNotBlank() -> query = ""
+            showAllExpanded -> showAllExpanded = false
+            showLikedOnly -> showLikedOnly = false
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),

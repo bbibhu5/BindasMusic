@@ -1,6 +1,7 @@
 package com.bindasb.music
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -50,6 +51,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -276,10 +278,26 @@ private fun BindasMusicRoot(
         }
     }
 
-    BackHandler(enabled = playerExpanded || selectedTab != MusicTab.STREAM) {
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+
+    BackHandler(enabled = true) {
         when {
             playerExpanded -> playerExpanded = false
             selectedTab != MusicTab.STREAM -> selectedTab = MusicTab.STREAM
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs < 2000L) {
+                    val activity = context as? Activity
+                    if (controller.isPlaying) {
+                        activity?.moveTaskToBack(true)
+                    } else {
+                        activity?.finish()
+                    }
+                } else {
+                    lastBackPressMs = now
+                    showMsg("Press back again to exit")
+                }
+            }
         }
     }
 
