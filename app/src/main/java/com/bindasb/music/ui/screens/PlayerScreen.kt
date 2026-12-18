@@ -1,5 +1,10 @@
 package com.bindasb.music.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,25 +12,26 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -44,12 +50,15 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,6 +76,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -81,6 +92,43 @@ import com.bindasb.music.ui.theme.FrostedCard
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+private data class SyncedLyricLine(
+    val timeMs: Long,
+    val text: String
+)
+
+private val LRC_TIME_REGEX = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?]""")
+
+private fun parseSyncedLyrics(raw: String): List<SyncedLyricLine> {
+    if (raw.isBlank()) return emptyList()
+    val parsed = mutableListOf<SyncedLyricLine>()
+    raw.lineSequence().forEach { line ->
+        val matches = LRC_TIME_REGEX.findAll(line).toList()
+        val cleanText = line.replace(LRC_TIME_REGEX, "").trim()
+        if (matches.isNotEmpty() && cleanText.isNotEmpty()) {
+            matches.forEach { m ->
+                val min = m.groupValues[1].toLongOrNull() ?: 0L
+                val sec = m.groupValues[2].toLongOrNull() ?: 0L
+                val fracRaw = m.groupValues[3]
+                val ms = when (fracRaw.length) {
+                    1 -> (fracRaw.toLongOrNull() ?: 0L) * 100L
+                    2 -> (fracRaw.toLongOrNull() ?: 0L) * 10L
+                    3 -> fracRaw.toLongOrNull() ?: 0L
+                    else -> 0L
+                }
+                parsed.add(SyncedLyricLine(min * 60_000L + sec * 1_000L + ms, cleanText))
+            }
+        }
+    }
+    if (parsed.isNotEmpty()) return parsed.sortedBy { it.timeMs }
+    return raw.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .map { SyncedLyricLine(-1L, it) }
+        .toList()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
     controller: MusicPlayerController,
@@ -94,17 +142,37 @@ fun PlayerScreen(
 ) {
     val track = controller.currentTrack ?: return
     val scope = rememberCoroutineScope()
-    var showLyrics by remember { mutableStateOf(false) }
-    var editingLyrics by remember { mutableStateOf(false) }
+    var showLyricsInArt by remember { mutableStateOf(false) }
+    var showEditLyricsDialog by remember { mutableStateOf(false) }
     var loadingLyrics by remember { mutableStateOf(false) }
     var lyricsText by remember { mutableStateOf("") }
-    var showQueue by remember { mutableStateOf(false) }
+    var showQueueSheet by remember { mutableStateOf(false) }
+
+    val parsedLyrics = remember(lyricsText) { parseSyncedLyrics(lyricsText) }
+    val hasSyncedTimes = remember(parsedLyrics) { parsedLyrics.any { it.timeMs >= 0L } }
+    val activeLyricIndex = remember(parsedLyrics, controller.positionMs, hasSyncedTimes) {
+        if (!hasSyncedTimes) -1
+        else parsedLyrics.indexOfLast { it.timeMs <= controller.positionMs + 250L }
+    }
+    val lyricsListState = rememberLazyListState()
 
     LaunchedEffect(track.id) {
         loadingLyrics = true
         lyricsText = PluginRegistry.loadLyricsForTrack(track)
         loadingLyrics = false
-        editingLyrics = false
+    }
+
+    LaunchedEffect(activeLyricIndex, showLyricsInArt) {
+        if (showLyricsInArt && activeLyricIndex >= 0 && activeLyricIndex < parsedLyrics.size) {
+            lyricsListState.animateScrollToItem((activeLyricIndex - 1).coerceAtLeast(0))
+        }
+    }
+
+    BackHandler(enabled = showLyricsInArt || showQueueSheet) {
+        when {
+            showQueueSheet -> showQueueSheet = false
+            showLyricsInArt -> showLyricsInArt = false
+        }
     }
 
     val progress = if (controller.durationMs > 0L) {
@@ -146,29 +214,119 @@ fun PlayerScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            IconButton(onClick = { showQueue = true }) {
+            IconButton(onClick = { showQueueSheet = true }) {
                 Icon(Icons.Rounded.QueueMusic, contentDescription = "Play Next Queue")
             }
         }
 
-        // Artwork Card
+        // Album Art <-> Inline Synced Lyrics Card
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.78f)
+                .fillMaxWidth(0.84f)
                 .aspectRatio(1f)
                 .align(Alignment.CenterHorizontally)
                 .clip(RoundedCornerShape(32.dp))
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(80.dp))
-            if (track.albumArtUri != null) {
-                AsyncImage(
-                    model = track.albumArtUri,
-                    contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+            AnimatedContent(
+                targetState = showLyricsInArt,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "art_lyrics_swap"
+            ) { showingLyrics ->
+                if (!showingLyrics) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+                            .clickable { showLyricsInArt = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(80.dp)
+                        )
+                        if (track.albumArtUri != null) {
+                            AsyncImage(
+                                model = track.albumArtUri,
+                                contentDescription = track.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f))
+                    ) {
+                        if (loadingLyrics) {
+                            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                        } else if (parsedLyrics.isEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    "No synced lyrics found yet",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    textAlign = TextAlign.Center
+                                )
+                                TextButton(onClick = { showEditLyricsDialog = true }) {
+                                    Text("Add / Edit .lrc")
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                state = lyricsListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 28.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                itemsIndexed(parsedLyrics) { idx, line ->
+                                    val isCurrent = idx == activeLyricIndex
+                                    Text(
+                                        text = line.text,
+                                        style = if (isCurrent) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                        color = when {
+                                            isCurrent -> MaterialTheme.colorScheme.primary
+                                            hasSyncedTimes -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.48f)
+                                            else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
+                                        },
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(enabled = line.timeMs >= 0L) {
+                                                controller.exoPlayer.seekTo(line.timeMs)
+                                            }
+                                            .padding(vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Subtle Edit .lrc button on top-right of inline lyrics card
+                        IconButton(
+                            onClick = { showEditLyricsDialog = true },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.65f))
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Edit Lyrics", modifier = Modifier.size(17.dp))
+                        }
+                    }
+                }
             }
         }
 
@@ -300,7 +458,7 @@ fun PlayerScreen(
             }
         }
 
-        // Bottom Player Action Row: Up Next Queue, Show Lyrics, Download, Like
+        // Bottom Player Action Row: Up Next Sheet, Toggle Inline Lyrics, Download, Like
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -310,13 +468,13 @@ fun PlayerScreen(
                 icon = Icons.Rounded.QueueMusic,
                 label = "Up Next (${controller.queue.size})",
                 tint = ExpressiveCyan,
-                onClick = { showQueue = true }
+                onClick = { showQueueSheet = true }
             )
             PlayerUtilityButton(
                 icon = Icons.Rounded.Lyrics,
-                label = "Lyrics",
-                tint = MaterialTheme.colorScheme.primary,
-                onClick = { showLyrics = true }
+                label = if (showLyricsInArt) "Album Art" else "Lyrics",
+                tint = if (showLyricsInArt) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                onClick = { showLyricsInArt = !showLyricsInArt }
             )
             if (track.isRemote) {
                 if (isDownloading) {
@@ -342,52 +500,98 @@ fun PlayerScreen(
         }
     }
 
-    // Play Next / Up Next Queue Modal
-    if (showQueue) {
-        AlertDialog(
-            onDismissRequest = { showQueue = false },
-            title = { Text("Up Next · ${controller.queue.size} songs") },
-            text = {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+    // Bottom Sheet (Expandable to Full Screen) for Play Next / Up Next Queue
+    if (showQueueSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+        ModalBottomSheet(
+            onDismissRequest = { showQueueSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.82f)
+                    .padding(horizontal = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    itemsIndexed(controller.queue, key = { idx, item -> "${idx}_${item.id}" }) { idx, item ->
+                    Column {
+                        Text("Up Next", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            "${controller.queue.size} songs in queue · Tap to play",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = { showQueueSheet = false }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close Queue")
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentPadding = PaddingValues(bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    itemsIndexed(controller.queue, key = { idx, item -> "q_${idx}_${item.id}" }) { idx, item ->
                         val isNow = idx == controller.currentIndex
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(18.dp))
                                 .background(
-                                    if (isNow) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                                    if (isNow) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
                                     else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                                 )
                                 .clickable {
                                     controller.jumpToQueueIndex(idx)
-                                    showQueue = false
+                                    showQueueSheet = false
                                 }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                if (isNow) Icons.Rounded.GraphicEq else Icons.Rounded.MusicNote,
-                                contentDescription = null,
-                                tint = if (isNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    if (isNow) Icons.Rounded.GraphicEq else Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                if (item.albumArtUri != null) {
+                                    AsyncImage(
+                                        model = item.albumArtUri,
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     item.title,
                                     style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = if (isNow) FontWeight.Bold else FontWeight.Medium,
                                     color = if (isNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    item.artist,
+                                    if (isNow) "Now Playing · ${item.artist}" else "${item.artist} · ${item.formattedDuration}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (isNow) ExpressiveCyan else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -395,82 +599,45 @@ fun PlayerScreen(
                             if (!isNow) {
                                 IconButton(
                                     onClick = { controller.removeFromQueue(idx) },
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(32.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.Close, contentDescription = "Remove", modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showQueue = false }) { Text("Close") }
             }
-        )
+        }
     }
 
-    // Show Lyrics Modal (Auto-fetched via LRCLIB + Editable .lrc)
-    if (showLyrics) {
+    // Optional Edit .lrc Dialog
+    if (showEditLyricsDialog) {
         AlertDialog(
-            onDismissRequest = { showLyrics = false },
-            title = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Lyrics", style = MaterialTheme.typography.titleLarge)
-                    TextButton(onClick = { editingLyrics = !editingLyrics }) {
-                        Text(if (editingLyrics) "View" else "Edit .lrc")
-                    }
-                }
-            },
+            onDismissRequest = { showEditLyricsDialog = false },
+            title = { Text("Edit Lyrics (.lrc)") },
             text = {
-                if (loadingLyrics) {
-                    Box(modifier = Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                } else if (editingLyrics) {
-                    OutlinedTextField(
-                        value = lyricsText,
-                        onValueChange = { lyricsText = it },
-                        placeholder = { Text("[00:12.00] Paste or edit lyrics here...") },
-                        minLines = 8,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 360.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        Text(
-                            text = lyricsText.ifBlank { "No synced lyrics found for this track yet. Tap 'Edit .lrc' to add your own." },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
+                OutlinedTextField(
+                    value = lyricsText,
+                    onValueChange = { lyricsText = it },
+                    placeholder = { Text("[00:12.00] Paste or edit lyrics here...") },
+                    minLines = 7,
+                    modifier = Modifier.fillMaxWidth()
+                )
             },
             confirmButton = {
-                if (editingLyrics) {
-                    TextButton(onClick = {
-                        scope.launch {
-                            PluginRegistry.saveLyricsForTrack(track, lyricsText)
-                                .onSuccess { onShowMessage("Saved lyrics to ${it.name}") }
-                                .onFailure { onShowMessage("Save failed: ${it.message}") }
-                            editingLyrics = false
-                        }
-                    }) { Text("Save") }
-                } else {
-                    TextButton(onClick = { showLyrics = false }) { Text("Close") }
-                }
+                TextButton(onClick = {
+                    scope.launch {
+                        PluginRegistry.saveLyricsForTrack(track, lyricsText)
+                            .onSuccess { onShowMessage("Saved lyrics to ${it.name}") }
+                            .onFailure { onShowMessage("Save failed: ${it.message}") }
+                        showEditLyricsDialog = false
+                    }
+                }) { Text("Save") }
             },
-            dismissButton = if (editingLyrics) {
-                { TextButton(onClick = { editingLyrics = false }) { Text("Cancel") } }
-            } else null
+            dismissButton = {
+                TextButton(onClick = { showEditLyricsDialog = false }) { Text("Cancel") }
+            }
         )
     }
 }
