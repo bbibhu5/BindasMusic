@@ -1,0 +1,402 @@
+package com.bindasb.music
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.bindasb.music.data.LocalMusicRepository
+import com.bindasb.music.data.LocalRemoteServer
+import com.bindasb.music.data.MusicSettings
+import com.bindasb.music.data.PluginRegistry
+import com.bindasb.music.data.ThemePreferences
+import com.bindasb.music.data.YamlMixEngine
+import com.bindasb.music.model.AudioTrack
+import com.bindasb.music.model.YamlMixConfig
+import com.bindasb.music.player.MusicPlayerController
+import com.bindasb.music.ui.screens.LibraryScreen
+import com.bindasb.music.ui.screens.MixesScreen
+import com.bindasb.music.ui.screens.PlayerScreen
+import com.bindasb.music.ui.screens.SettingsScreen
+import com.bindasb.music.ui.screens.SourcesScreen
+import com.bindasb.music.ui.theme.BindasMusicTheme
+import com.bindasb.music.ui.theme.FrostedCard
+import com.bindasb.music.ui.theme.WavefoldBackdrop
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+private enum class MusicTab(val label: String, val icon: ImageVector) {
+    LIBRARY("Library", Icons.Rounded.LibraryMusic),
+    MIXES("Mixes", Icons.Rounded.AutoAwesome),
+    RADIO("Radio", Icons.Rounded.Radio),
+    SETTINGS("Settings", Icons.Rounded.Settings)
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            val settings by ThemePreferences.observe(context).collectAsState(initial = MusicSettings())
+
+            BindasMusicTheme(settings = settings) {
+                BindasMusicRoot(
+                    settings = settings,
+                    onUpdateSettings = { transform ->
+                        scope.launch { ThemePreferences.update(context, transform) }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BindasMusicRoot(
+    settings: MusicSettings,
+    onUpdateSettings: ((MusicSettings) -> MusicSettings) -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val controller = remember { MusicPlayerController(context) }
+    val remoteServer = remember {
+        LocalRemoteServer { path ->
+            scope.launch(Dispatchers.Main) {
+                when (path) {
+                    "/play" -> if (!controller.isPlaying) controller.togglePlayPause()
+                    "/pause" -> if (controller.isPlaying) controller.togglePlayPause()
+                    "/next" -> controller.skipNext()
+                    "/prev" -> controller.skipPrev()
+                }
+            }
+            val t = controller.currentTrack
+            """{"playing":${controller.isPlaying},"title":"${t?.title ?: ""}","artist":"${t?.artist ?: ""}"}"""
+        }
+    }
+
+    var selectedTab by remember { mutableStateOf(MusicTab.LIBRARY) }
+    var playerExpanded by remember { mutableStateOf(false) }
+    var tracks by remember { mutableStateOf<List<AudioTrack>>(emptyList()) }
+    var mixes by remember { mutableStateOf<List<YamlMixConfig>>(emptyList()) }
+    var plugins by remember { mutableStateOf(PluginRegistry.defaultPlugins) }
+
+    fun showMsg(msg: String) {
+        scope.launch { snackbarHostState.showSnackbar(msg) }
+    }
+
+    fun checkAudioPermission(): Boolean {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+    }
+
+    var hasPermission by remember { mutableStateOf(checkAudioPermission()) }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasPermission = granted || checkAudioPermission()
+        if (hasPermission) {
+            scope.launch { tracks = LocalMusicRepository.scanDeviceLibrary(context) }
+        }
+    }
+
+    fun requestAudioPermission() {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        permLauncher.launch(perm)
+    }
+
+    DisposableEffect(Unit) {
+        controller.startProgressLoop(scope)
+        onDispose {
+            remoteServer.stop()
+            controller.release()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasPermission = checkAudioPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    LaunchedEffect(settings.remoteServerEnabled) {
+        if (settings.remoteServerEnabled) remoteServer.start(scope) else remoteServer.stop()
+    }
+
+    LaunchedEffect(hasPermission) {
+        mixes = YamlMixEngine.loadAllMixes()
+        if (hasPermission) {
+            tracks = LocalMusicRepository.scanDeviceLibrary(context)
+        } else {
+            requestAudioPermission()
+        }
+    }
+
+    BackHandler(enabled = playerExpanded || selectedTab != MusicTab.LIBRARY) {
+        when {
+            playerExpanded -> playerExpanded = false
+            selectedTab != MusicTab.LIBRARY -> selectedTab = MusicTab.LIBRARY
+        }
+    }
+
+    WavefoldBackdrop {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            AnimatedContent(
+                targetState = playerExpanded,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "player_switch"
+            ) { expanded ->
+                if (expanded && controller.currentTrack != null) {
+                    PlayerScreen(
+                        controller = controller,
+                        onCollapse = { playerExpanded = false },
+                        onShowMessage = ::showMsg
+                    )
+                } else {
+                    when (selectedTab) {
+                        MusicTab.LIBRARY -> LibraryScreen(
+                            tracks = tracks,
+                            currentTrackId = controller.currentTrack?.id,
+                            hasAudioPermission = hasPermission,
+                            onRequestPermission = ::requestAudioPermission,
+                            onRefresh = {
+                                scope.launch {
+                                    tracks = LocalMusicRepository.scanDeviceLibrary(context)
+                                    showMsg("Scanned ${tracks.size} tracks")
+                                }
+                            },
+                            onPlayTrack = { list, idx ->
+                                controller.playQueue(list, idx, null, settings.crossfadeSec, scope)
+                            },
+                            onOpenMixes = { selectedTab = MusicTab.MIXES }
+                        )
+                        MusicTab.MIXES -> MixesScreen(
+                            mixes = mixes,
+                            onStartMix = { mix ->
+                                val pool = tracks.ifEmpty { PluginRegistry.curatedRadioStreams }
+                                val ordered = YamlMixEngine.buildEndlessQueue(mix, pool, controller.recentPlayTimestamps)
+                                controller.playQueue(ordered, 0, mix.name, mix.crossfadeSec, scope)
+                                showMsg("Started ${mix.name} (${ordered.size} tracks)")
+                                playerExpanded = true
+                            },
+                            onMixSaved = { scope.launch { mixes = YamlMixEngine.loadAllMixes() } },
+                            onShowMessage = ::showMsg
+                        )
+                        MusicTab.RADIO -> SourcesScreen(
+                            plugins = plugins,
+                            onTogglePlugin = { id, enabled ->
+                                plugins = plugins.map { if (it.id == id) it.copy(enabled = enabled) else it }
+                            },
+                            onPlayStream = { stream ->
+                                controller.playQueue(listOf(stream), 0, stream.title, 0, scope)
+                                showMsg("Streaming ${stream.title}")
+                            }
+                        )
+                        MusicTab.SETTINGS -> SettingsScreen(
+                            settings = settings,
+                            onUpdateSettings = onUpdateSettings,
+                            onExportSync = {
+                                scope.launch {
+                                    PluginRegistry.exportCrdtSnapshot(controller.ratings, controller.playCounts)
+                                        .onSuccess { showMsg("Exported CRDT snapshot to Documents/BindasMusic/${it.name}") }
+                                        .onFailure { showMsg("Export failed: ${it.message}") }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Mini-Player + Bigger Blurred Floating Bottom Dock
+            if (!playerExpanded) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, MaterialTheme.colorScheme.background.copy(alpha = 0.84f))
+                            )
+                        )
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    controller.currentTrack?.let { active ->
+                        FrostedCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(24.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                            onClick = { playerExpanded = true }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(active.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(active.artist, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = { controller.togglePlayPause() }) {
+                                    Icon(if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = "Play/Pause")
+                                }
+                                IconButton(onClick = { controller.skipNext() }) {
+                                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next")
+                                }
+                            }
+                        }
+                    }
+
+                    // Bigger Blurred Dock
+                    val dockShape = RoundedCornerShape(36.dp)
+                    val dockTint = MaterialTheme.colorScheme.surfaceContainerHigh
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(74.dp)
+                            .clip(dockShape)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(dockTint.copy(alpha = 0.88f), MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
+                                    )
+                                )
+                                .blur(28.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.09f), Color.Transparent)))
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MusicTab.entries.forEach { tab ->
+                                val active = selectedTab == tab
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f) else Color.Transparent)
+                                        .clickable { selectedTab = tab }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label,
+                                        tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(25.dp)
+                                    )
+                                    if (active) {
+                                        Text(tab.label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 170.dp)
+            )
+        }
+    }
+}

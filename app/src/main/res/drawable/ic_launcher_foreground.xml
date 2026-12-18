@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Compact Minimal M3 Expressive Wavefold Bars (36..72) -->
+    <path
+        android:fillColor="#FF7F67BE"
+        android:pathData="M39,46 C37.3,46 36,47.3 36,49 L36,59 C36,60.7 37.3,62 39,62 C40.7,62 42,60.7 42,59 L42,49 C42,47.3 40.7,46 39,46 Z" />
+    <path
+        android:fillColor="#FFD0BCFF"
+        android:pathData="M49,38 C47.3,38 46,39.3 46,41 L46,67 C46,68.7 47.3,70 49,70 C50.7,70 52,68.7 52,67 L52,41 C52,39.3 50.7,38 49,38 Z" />
+    <path
+        android:fillColor="#FFF2B8B5"
+        android:pathData="M59,42 C57.3,42 56,43.3 56,45 L56,63 C56,64.7 57.3,66 59,66 C60.7,66 62,64.7 62,63 L62,45 C62,43.3 60.7,42 59,42 Z" />
+    <path
+        android:fillColor="#FF7F67BE"
+        android:pathData="M69,48 C67.3,48 66,49.3 66,51 L66,57 C66,58.7 67.3,60 69,60 C70.7,60 72,58.7 72,57 L72,51 C72,49.3 70.7,48 69,48 Z" />
+</vector>
