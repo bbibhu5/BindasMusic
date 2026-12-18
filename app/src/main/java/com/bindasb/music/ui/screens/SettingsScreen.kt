@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.bindasb.music.data.LocalRemoteServer
 import com.bindasb.music.data.MusicSettings
 import com.bindasb.music.data.ThemeMode
+import com.bindasb.music.model.StreamQuality
 import com.bindasb.music.model.WavefoldPlugin
 import com.bindasb.music.ui.theme.ExpressiveCyan
 import com.bindasb.music.ui.theme.ExpressiveEmerald
@@ -54,7 +55,30 @@ fun SettingsScreen(
     ) {
         item {
             Text("Settings", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground)
-            Text("Theme, Audio Engine, Plugins & Remote Control", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Streaming Quality, Theme, Plugins & Remote", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        item {
+            FrostedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Stream Quality", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StreamQuality.entries.forEach { q ->
+                            FilterChip(
+                                selected = settings.streamQuality == q,
+                                onClick = { onUpdateSettings { it.copy(streamQuality = q) } },
+                                label = { Text(q.label) }
+                            )
+                        }
+                    }
+                    Text("Crossfade Duration · ${settings.crossfadeSec}s", style = MaterialTheme.typography.titleMedium)
+                    Slider(
+                        value = settings.crossfadeSec.toFloat(),
+                        onValueChange = { v -> onUpdateSettings { it.copy(crossfadeSec = v.toInt()) } },
+                        valueRange = 0f..8f
+                    )
+                }
+            }
         }
 
         item {
@@ -81,19 +105,6 @@ fun SettingsScreen(
                         }
                         Switch(checked = settings.dynamicMonet, onCheckedChange = { v -> onUpdateSettings { it.copy(dynamicMonet = v) } })
                     }
-                }
-            }
-        }
-
-        item {
-            FrostedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Crossfade Duration · ${settings.crossfadeSec}s", style = MaterialTheme.typography.titleMedium)
-                    Slider(
-                        value = settings.crossfadeSec.toFloat(),
-                        onValueChange = { v -> onUpdateSettings { it.copy(crossfadeSec = v.toInt()) } },
-                        valueRange = 0f..8f
-                    )
                     Text("Corner Roundness · ${settings.cornerRadiusDp}dp", style = MaterialTheme.typography.titleMedium)
                     Slider(
                         value = settings.cornerRadiusDp.toFloat(),
@@ -131,7 +142,7 @@ fun SettingsScreen(
         }
 
         item {
-            Text("Wavefold Plugins", style = MaterialTheme.typography.titleMedium)
+            Text("Resolver & Engine Plugins", style = MaterialTheme.typography.titleMedium)
         }
 
         items(plugins, key = { it.id }) { plugin ->
@@ -159,10 +170,10 @@ fun SettingsScreen(
         item {
             FrostedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Bindas Music v1.1.0", style = MaterialTheme.typography.titleLarge)
+                    Text("Bindas Music v1.2.0", style = MaterialTheme.typography.titleLarge)
                     Text("Created by Bhupati Sahu (Bindas B)", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                     Text(
-                        "Wavefold Engine: local-first music player with Playlist-as-Code YAML mixes, built-in YouTube Music / Spotify / JioSaavn streaming (no API login), waveform scrubber, LRC lyrics editor, and offline CRDT sync.",
+                        "Native multi-source ad-free streaming (JioSaavn + YouTube Music with SmartReplace fallback), local library, Playlist-as-Code YAML mixes, waveform scrubber, LRCLIB lyrics, and offline CRDT sync.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

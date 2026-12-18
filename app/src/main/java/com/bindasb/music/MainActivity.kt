@@ -31,13 +31,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,13 +69,16 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import coil.compose.AsyncImage
 import com.bindasb.music.data.LocalMusicRepository
 import com.bindasb.music.data.LocalRemoteServer
 import com.bindasb.music.data.MusicSettings
 import com.bindasb.music.data.PluginRegistry
+import com.bindasb.music.data.StreamResolverService
 import com.bindasb.music.data.ThemePreferences
 import com.bindasb.music.data.YamlMixEngine
 import com.bindasb.music.model.AudioTrack
+import com.bindasb.music.model.StreamHomeSection
 import com.bindasb.music.model.YamlMixConfig
 import com.bindasb.music.player.MusicPlayerController
 import com.bindasb.music.ui.screens.LibraryScreen
@@ -88,9 +93,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 private enum class MusicTab(val label: String, val icon: ImageVector) {
-    LIBRARY("Library", Icons.Rounded.LibraryMusic),
+    STREAM("Stream", Icons.Rounded.GraphicEq),
+    LOCAL("Local", Icons.Rounded.LibraryMusic),
     MIXES("Mixes", Icons.Rounded.AutoAwesome),
-    STREAM("Stream", Icons.Rounded.PlayCircle),
     SETTINGS("Settings", Icons.Rounded.Settings)
 }
 
@@ -141,9 +146,11 @@ private fun BindasMusicRoot(
         }
     }
 
-    var selectedTab by remember { mutableStateOf(MusicTab.LIBRARY) }
+    var selectedTab by remember { mutableStateOf(MusicTab.STREAM) }
     var playerExpanded by remember { mutableStateOf(false) }
     var tracks by remember { mutableStateOf<List<AudioTrack>>(emptyList()) }
+    var homeSections by remember { mutableStateOf<List<StreamHomeSection>>(emptyList()) }
+    var isLoadingHome by remember { mutableStateOf(true) }
     var mixes by remember { mutableStateOf<List<YamlMixConfig>>(emptyList()) }
     var plugins by remember { mutableStateOf(PluginRegistry.defaultPlugins) }
 
@@ -180,8 +187,12 @@ private fun BindasMusicRoot(
         permLauncher.launch(perm)
     }
 
+    LaunchedEffect(settings.streamQuality) {
+        controller.streamQuality = settings.streamQuality
+    }
+
     DisposableEffect(Unit) {
-        controller.startProgressLoop(scope)
+        controller.attachScope(scope, ::showMsg)
         onDispose {
             remoteServer.stop()
             controller.release()
@@ -202,19 +213,23 @@ private fun BindasMusicRoot(
         if (settings.remoteServerEnabled) remoteServer.start(scope) else remoteServer.stop()
     }
 
-    LaunchedEffect(hasPermission) {
+    LaunchedEffect(Unit) {
         mixes = YamlMixEngine.loadAllMixes()
+        isLoadingHome = true
+        homeSections = StreamResolverService.loadHomeSections(forceRefresh = false)
+        isLoadingHome = false
+    }
+
+    LaunchedEffect(hasPermission) {
         if (hasPermission) {
             tracks = LocalMusicRepository.scanDeviceLibrary(context)
-        } else {
-            requestAudioPermission()
         }
     }
 
-    BackHandler(enabled = playerExpanded || selectedTab != MusicTab.LIBRARY) {
+    BackHandler(enabled = playerExpanded || selectedTab != MusicTab.STREAM) {
         when {
             playerExpanded -> playerExpanded = false
-            selectedTab != MusicTab.LIBRARY -> selectedTab = MusicTab.LIBRARY
+            selectedTab != MusicTab.STREAM -> selectedTab = MusicTab.STREAM
         }
     }
 
@@ -238,7 +253,22 @@ private fun BindasMusicRoot(
                     )
                 } else {
                     when (selectedTab) {
-                        MusicTab.LIBRARY -> LibraryScreen(
+                        MusicTab.STREAM -> StreamingScreen(
+                            homeSections = homeSections,
+                            currentTrackId = controller.currentTrack?.id,
+                            isLoadingHome = isLoadingHome,
+                            onRefreshHome = {
+                                scope.launch {
+                                    isLoadingHome = true
+                                    homeSections = StreamResolverService.loadHomeSections(forceRefresh = true)
+                                    isLoadingHome = false
+                                }
+                            },
+                            onPlayTracks = { list, idx, label ->
+                                controller.playQueue(list, idx, label, settings.crossfadeSec, scope)
+                            }
+                        )
+                        MusicTab.LOCAL -> LibraryScreen(
                             tracks = tracks,
                             currentTrackId = controller.currentTrack?.id,
                             hasAudioPermission = hasPermission,
@@ -246,7 +276,7 @@ private fun BindasMusicRoot(
                             onRefresh = {
                                 scope.launch {
                                     tracks = LocalMusicRepository.scanDeviceLibrary(context)
-                                    showMsg("Scanned ${tracks.size} tracks")
+                                    showMsg("Scanned ${tracks.size} local tracks")
                                 }
                             },
                             onPlayTrack = { list, idx ->
@@ -257,23 +287,18 @@ private fun BindasMusicRoot(
                         MusicTab.MIXES -> MixesScreen(
                             mixes = mixes,
                             onStartMix = { mix ->
-                                if (tracks.isEmpty()) {
-                                    showMsg("Add local songs to /Music to generate mixes, or open the Stream tab")
+                                val streamPool = homeSections.flatMap { it.tracks }
+                                val pool = tracks.ifEmpty { streamPool }
+                                if (pool.isEmpty()) {
+                                    showMsg("Load streaming charts or add local songs first")
                                 } else {
-                                    val ordered = YamlMixEngine.buildEndlessQueue(mix, tracks, controller.recentPlayTimestamps)
+                                    val ordered = YamlMixEngine.buildEndlessQueue(mix, pool, controller.recentPlayTimestamps)
                                     controller.playQueue(ordered, 0, mix.name, mix.crossfadeSec, scope)
                                     showMsg("Started ${mix.name} (${ordered.size} tracks)")
                                     playerExpanded = true
                                 }
                             },
                             onMixSaved = { scope.launch { mixes = YamlMixEngine.loadAllMixes() } },
-                            onShowMessage = ::showMsg
-                        )
-                        MusicTab.STREAM -> StreamingScreen(
-                            hasMiniPlayer = controller.currentTrack != null,
-                            onPauseLocalPlayback = {
-                                if (controller.isPlaying) controller.togglePlayPause()
-                            },
                             onShowMessage = ::showMsg
                         )
                         MusicTab.SETTINGS -> SettingsScreen(
@@ -322,17 +347,35 @@ private fun BindasMusicRoot(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Box(
-                                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
+                                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    if (active.albumArtUri != null) {
+                                        AsyncImage(
+                                            model = active.albumArtUri,
+                                            contentDescription = active.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(active.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(active.artist, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        if (controller.isResolving) "Resolving ${active.sourceType.label} stream..." else "${active.artist} · ${active.sourceType.label}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                IconButton(onClick = { controller.togglePlayPause() }) {
-                                    Icon(if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = "Play/Pause")
+                                if (controller.isResolving) {
+                                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                                } else {
+                                    IconButton(onClick = { controller.togglePlayPause() }) {
+                                        Icon(if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = "Play/Pause")
+                                    }
                                 }
                                 IconButton(onClick = { controller.skipNext() }) {
                                     Icon(Icons.Rounded.SkipNext, contentDescription = "Next")
@@ -341,7 +384,7 @@ private fun BindasMusicRoot(
                         }
                     }
 
-                    // Bigger Blurred Dock
+                    // Bigger Blurred Dock (Stream -> Local -> Mixes -> Settings)
                     val dockShape = RoundedCornerShape(36.dp)
                     val dockTint = MaterialTheme.colorScheme.surfaceContainerHigh
                     Box(

@@ -1,6 +1,7 @@
 package com.bindasb.music.player
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -8,11 +9,15 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import com.bindasb.music.data.StreamResolverService
 import com.bindasb.music.model.AudioTrack
+import com.bindasb.music.model.StreamQuality
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -24,6 +29,8 @@ class MusicPlayerController(context: Context) {
     var currentIndex by mutableIntStateOf(-1)
         private set
     var isPlaying by mutableStateOf(false)
+        private set
+    var isResolving by mutableStateOf(false)
         private set
     var positionMs by mutableLongStateOf(0L)
         private set
@@ -37,6 +44,7 @@ class MusicPlayerController(context: Context) {
         private set
     var activeMixName by mutableStateOf<String?>(null)
         private set
+    var streamQuality: StreamQuality = StreamQuality.HIGH
 
     val recentPlayTimestamps = mutableMapOf<String, Long>()
     val playCounts = mutableMapOf<String, Int>()
@@ -46,6 +54,13 @@ class MusicPlayerController(context: Context) {
     val currentTrack: AudioTrack?
         get() = queue.getOrNull(currentIndex)
 
+    private var boundScope: CoroutineScope? = null
+    private var resolveJob: Job? = null
+    private var crossfadeJob: Job? = null
+    private var lastCrossfadeSec: Int = 2
+    private var smartReplaceAttemptedTrackId: String? = null
+    private var statusCallback: ((String) -> Unit)? = null
+
     init {
         exoPlayer.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -53,7 +68,11 @@ class MusicPlayerController(context: Context) {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
+                if (playbackState == Player.STATE_READY) {
+                    isResolving = false
+                    val dur = exoPlayer.duration
+                    if (dur > 0L) durationMs = dur
+                } else if (playbackState == Player.STATE_ENDED) {
                     if (repeatOne) {
                         exoPlayer.seekTo(0)
                         exoPlayer.play()
@@ -62,40 +81,103 @@ class MusicPlayerController(context: Context) {
                     }
                 }
             }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val track = currentTrack ?: return
+                if (track.isRemote && smartReplaceAttemptedTrackId != track.id) {
+                    smartReplaceAttemptedTrackId = track.id
+                    statusCallback?.invoke("Stream hiccup — running SmartReplace...")
+                    playAt(currentIndex, lastCrossfadeSec, boundScope, forceSmartReplace = true)
+                } else {
+                    isResolving = false
+                    statusCallback?.invoke("Unable to play ${track.title}")
+                }
+            }
         })
     }
 
-    fun startProgressLoop(scope: CoroutineScope) {
+    fun attachScope(scope: CoroutineScope, onStatus: (String) -> Unit) {
+        boundScope = scope
+        statusCallback = onStatus
         scope.launch {
             while (true) {
                 if (exoPlayer.isPlaying) {
                     positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                    val d = exoPlayer.duration
+                    if (d > 0L) durationMs = d
                 }
                 delay(350L)
             }
         }
     }
 
-    fun playQueue(tracks: List<AudioTrack>, startIndex: Int = 0, mixLabel: String? = null, crossfadeSec: Int = 0, scope: CoroutineScope? = null) {
+    fun playQueue(
+        tracks: List<AudioTrack>,
+        startIndex: Int = 0,
+        mixLabel: String? = null,
+        crossfadeSec: Int = 2,
+        scope: CoroutineScope? = boundScope
+    ) {
         if (tracks.isEmpty()) return
         queue = tracks
         activeMixName = mixLabel
-        playAt(startIndex.coerceIn(0, tracks.lastIndex), crossfadeSec, scope)
+        lastCrossfadeSec = crossfadeSec
+        playAt(startIndex.coerceIn(0, tracks.lastIndex), crossfadeSec, scope ?: boundScope, forceSmartReplace = false)
     }
 
-    fun playAt(index: Int, crossfadeSec: Int = 0, scope: CoroutineScope? = null) {
+    fun playAt(
+        index: Int,
+        crossfadeSec: Int = lastCrossfadeSec,
+        scope: CoroutineScope? = boundScope,
+        forceSmartReplace: Boolean = false
+    ) {
         val target = queue.getOrNull(index) ?: return
         currentIndex = index
+        lastCrossfadeSec = crossfadeSec
+        if (!forceSmartReplace) smartReplaceAttemptedTrackId = null
+
         recentPlayTimestamps[target.id] = System.currentTimeMillis()
         playCounts[target.id] = (playCounts[target.id] ?: 0) + 1
-        exoPlayer.setMediaItem(MediaItem.fromUri(target.uri))
+        positionMs = 0L
+        durationMs = target.durationMs
+
+        resolveJob?.cancel()
+        crossfadeJob?.cancel()
+
+        if (!target.isRemote) {
+            isResolving = false
+            startMediaUri(target.uri, crossfadeSec, scope)
+            return
+        }
+
+        val activeScope = scope ?: boundScope ?: return
+        isResolving = true
+        exoPlayer.pause()
+
+        resolveJob = activeScope.launch {
+            val resolvedUrl = StreamResolverService.resolvePlayableUrl(
+                track = target,
+                quality = streamQuality,
+                forceSmartReplace = forceSmartReplace
+            )
+            if (currentTrack?.id != target.id) return@launch
+            if (resolvedUrl.isNullOrBlank()) {
+                isResolving = false
+                statusCallback?.invoke("Could not resolve stream for ${target.title}")
+                return@launch
+            }
+            startMediaUri(Uri.parse(resolvedUrl), crossfadeSec, activeScope)
+        }
+    }
+
+    private fun startMediaUri(uri: Uri, crossfadeSec: Int, scope: CoroutineScope?) {
+        exoPlayer.setMediaItem(MediaItem.fromUri(uri))
         exoPlayer.prepare()
         exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
         if (crossfadeSec > 0 && scope != null) {
             exoPlayer.volume = 0.08f
             exoPlayer.play()
-            scope.launch {
+            crossfadeJob = scope.launch {
                 val steps = 12
                 val stepDelay = (crossfadeSec * 1000L / steps).coerceIn(40L, 400L)
                 for (i in 1..steps) {
@@ -107,11 +189,15 @@ class MusicPlayerController(context: Context) {
             exoPlayer.volume = 1f
             exoPlayer.play()
         }
-        positionMs = 0L
-        durationMs = target.durationMs
     }
 
     fun togglePlayPause() {
+        if (isResolving) {
+            resolveJob?.cancel()
+            isResolving = false
+            exoPlayer.pause()
+            return
+        }
         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
     }
 
@@ -159,6 +245,8 @@ class MusicPlayerController(context: Context) {
     }
 
     fun release() {
+        resolveJob?.cancel()
+        crossfadeJob?.cancel()
         exoPlayer.release()
     }
 }

@@ -9,10 +9,12 @@ import java.io.File
 
 object PluginRegistry {
     val defaultPlugins = listOf(
+        WavefoldPlugin("resolver_jiosaavn", "JioSaavn Native Resolver", "ContentResolver", "Direct 320 kbps streaming, trending charts & search (zero API login)", true),
+        WavefoldPlugin("resolver_ytmusic", "YouTube Music (Piped)", "ContentResolver", "Multi-mirror ad-free YouTube Music search & audio streaming", true),
+        WavefoldPlugin("plugin_smart_replace", "SmartReplace Auto-Fallback", "Recovery", "Revives dead or blocked streams by matching across enabled sources", true),
         WavefoldPlugin("source_local", "Local Folder Scanner", "Source", "Indexes device audio & embedded artwork via MediaStore", true),
-        WavefoldPlugin("source_stream", "YT Music / Spotify / JioSaavn", "Streaming", "Zero-API-login embedded web players for online music streaming", true),
         WavefoldPlugin("plugin_yaml", "Playlist-as-Code (YAML)", "Mix Engine", "Generates endless energy-curved mixes from Git-ready .yaml files", true),
-        WavefoldPlugin("plugin_lyrics", "LRC Lyrics & Metadata Editor", "Plugin", "Read & edit sidecar .lrc lyrics and track notes offline", true),
+        WavefoldPlugin("plugin_lyrics", "LRCLIB & Local Lyrics", "LyricsProvider", "Auto-fetches synced .lrc lyrics online or edits sidecar files offline", true),
         WavefoldPlugin("plugin_crdt", "Offline CRDT Sync & Scrobbler", "Sync", "Tracks play counts & ratings; exports conflict-free sync snapshots", true)
     )
 
@@ -26,7 +28,8 @@ object PluginRegistry {
         }
         if (sidecar != null) return@withContext runCatching { sidecar.readText() }.getOrDefault("")
         val fallback = File(notesDir, "${track.id}.lrc")
-        if (fallback.exists()) runCatching { fallback.readText() }.getOrDefault("") else ""
+        if (fallback.exists()) return@withContext runCatching { fallback.readText() }.getOrDefault("")
+        StreamResolverService.fetchSyncedLyrics(track.title, track.artist).orEmpty()
     }
 
     suspend fun saveLyricsForTrack(track: AudioTrack, lyrics: String): Result<File> = withContext(Dispatchers.IO) {

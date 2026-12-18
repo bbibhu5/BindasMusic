@@ -1,318 +1,476 @@
 package com.bindasb.music.ui.screens
 
-import android.annotation.SuppressLint
-import android.content.Intent
-import android.graphics.Bitmap
-import android.net.Uri
-import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.PermissionRequest
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.DesktopMac
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import com.bindasb.music.model.StreamingService
+import coil.compose.AsyncImage
+import com.bindasb.music.data.StreamResolverService
+import com.bindasb.music.model.AudioSourceType
+import com.bindasb.music.model.AudioTrack
+import com.bindasb.music.model.StreamHomeSection
+import com.bindasb.music.ui.theme.ExpressiveCyan
 import com.bindasb.music.ui.theme.FrostedCard
+import kotlinx.coroutines.launch
 
-private const val DESKTOP_UA =
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-private const val MOBILE_UA =
-    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+private val quickDiscoveryChips = listOf(
+    "Arijit Singh",
+    "Telugu Hits",
+    "Lo-Fi Coding",
+    "Top English",
+    "Synthwave",
+    "Anirudh"
+)
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun StreamingScreen(
-    hasMiniPlayer: Boolean,
-    onPauseLocalPlayback: () -> Unit,
-    onShowMessage: (String) -> Unit
+    homeSections: List<StreamHomeSection>,
+    currentTrackId: String?,
+    isLoadingHome: Boolean,
+    onRefreshHome: () -> Unit,
+    onPlayTracks: (List<AudioTrack>, Int, String?) -> Unit
 ) {
-    val context = LocalContext.current
-    var selectedService by remember { mutableStateOf(StreamingService.YOUTUBE_MUSIC) }
-    var desktopMode by remember { mutableStateOf(selectedService.defaultDesktop) }
-    var loadProgress by remember { mutableIntStateOf(0) }
-    var isLoading by remember { mutableStateOf(true) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var sourceFilter by remember { mutableStateOf<AudioSourceType?>(null) }
+    var searchResults by remember { mutableStateOf<List<AudioTrack>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
+    var hasSearched by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        onPauseLocalPlayback()
+    fun runSearch(q: String = query, filter: AudioSourceType? = sourceFilter) {
+        val clean = q.trim()
+        if (clean.isEmpty()) {
+            searchResults = emptyList()
+            hasSearched = false
+            return
+        }
+        scope.launch {
+            isSearching = true
+            hasSearched = true
+            searchResults = StreamResolverService.searchAll(clean, filter)
+            isSearching = false
+        }
     }
 
-    val bottomDockInset = if (hasMiniPlayer) 168.dp else 102.dp
+    LaunchedEffect(sourceFilter) {
+        if (query.isNotBlank()) runSearch(query, sourceFilter)
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = bottomDockInset),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 195.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Service switcher pills (YouTube Music / Spotify / JioSaavn)
-        FrostedCard(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StreamingService.entries.forEach { service ->
-                        val active = selectedService == service
-                        val accent = Color(service.accentArgb)
+                Column {
+                    Text(
+                        "Bindas Music",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        "Ad-Free Native Streaming · Zero API Login",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onRefreshHome) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh Charts")
+                }
+            }
+        }
+
+        // Unified Search Bar
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = {
+                    query = it
+                    if (it.isBlank()) {
+                        searchResults = emptyList()
+                        hasSearched = false
+                    }
+                },
+                placeholder = { Text("Search songs, artists, albums...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = {
+                            query = ""
+                            searchResults = emptyList()
+                            hasSearched = false
+                        }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                        }
+                    }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { runSearch() }),
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        // Source Filter Pills (All / JioSaavn / YouTube Music)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = sourceFilter == null,
+                    onClick = { sourceFilter = null },
+                    label = { Text("All Sources") }
+                )
+                FilterChip(
+                    selected = sourceFilter == AudioSourceType.JIOSAAVN,
+                    onClick = { sourceFilter = AudioSourceType.JIOSAAVN },
+                    label = { Text("JioSaavn") }
+                )
+                FilterChip(
+                    selected = sourceFilter == AudioSourceType.YOUTUBE_MUSIC,
+                    onClick = { sourceFilter = AudioSourceType.YOUTUBE_MUSIC },
+                    label = { Text("YT Music") }
+                )
+            }
+        }
+
+        // Quick 1-tap discovery chips when idle
+        if (!hasSearched) {
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(quickDiscoveryChips) { tag ->
                         Box(
                             modifier = Modifier
-                                .weight(1f)
                                 .clip(CircleShape)
-                                .background(
-                                    if (active) accent.copy(alpha = 0.24f)
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                                )
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
                                 .clickable {
-                                    if (selectedService != service) {
-                                        selectedService = service
-                                        desktopMode = service.defaultDesktop
-                                        webViewRef?.apply {
-                                            settings.userAgentString = if (desktopMode) DESKTOP_UA else MOBILE_UA
-                                            loadUrl(service.url)
-                                        }
-                                    }
+                                    query = tag
+                                    runSearch(tag, sourceFilter)
                                 }
-                                .padding(horizontal = 8.dp, vertical = 9.dp),
-                            contentAlignment = Alignment.Center
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
                         ) {
+                            Text(tag, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Search Results View
+        if (hasSearched) {
+            if (isSearching) {
+                item {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+            } else if (searchResults.isEmpty()) {
+                item {
+                    FrostedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("No streams found", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = service.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                "Try another song or artist name, or switch between All Sources, JioSaavn, and YT Music.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
-
-                // Compact browser controls
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { webViewRef?.let { if (it.canGoBack()) it.goBack() } },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(19.dp))
+            } else {
+                item {
+                    Text(
+                        "Search Results · ${searchResults.size}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                itemsIndexed(searchResults, key = { _, t -> t.id }) { idx, track ->
+                    StreamTrackRow(
+                        track = track,
+                        isPlaying = track.id == currentTrackId,
+                        onClick = { onPlayTracks(searchResults, idx, "Search · $query") }
+                    )
+                }
+            }
+        } else {
+            // Home Sections & Charts (BloomeeTunes-style)
+            if (isLoadingHome && homeSections.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 44.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator()
+                            Text("Loading trending streams...", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        IconButton(
-                            onClick = { webViewRef?.reload() },
-                            modifier = Modifier.size(34.dp)
+                    }
+                }
+            } else if (homeSections.isEmpty()) {
+                item {
+                    FrostedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Reload", modifier = Modifier.size(19.dp))
+                            Text("Couldn't reach streaming charts", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Check your internet connection or search directly above.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(onClick = onRefreshHome) { Text("Retry") }
                         }
-                        IconButton(
-                            onClick = { webViewRef?.loadUrl(selectedService.url) },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(Icons.Rounded.Home, contentDescription = "Service Home", modifier = Modifier.size(19.dp))
+                    }
+                }
+            } else {
+                val visibleSections = homeSections.filter { sourceFilter == null || it.source == sourceFilter }
+                visibleSections.forEach { section ->
+                    item(key = "header_${section.id}") {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(section.title, style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                section.subtitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(section.source.accentArgb)
+                            )
                         }
                     }
 
+                    // Horizontal Artwork Carousel
+                    item(key = "carousel_${section.id}") {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            itemsIndexed(section.tracks.take(10), key = { _, t -> "${section.id}_card_${t.id}" }) { idx, track ->
+                                StreamCarouselCard(
+                                    track = track,
+                                    isPlaying = track.id == currentTrackId,
+                                    onClick = { onPlayTracks(section.tracks, idx, section.title) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Quick Pick Track List from first visible section
+                val firstSection = visibleSections.firstOrNull()
+                if (firstSection != null) {
+                    item(key = "quick_picks_header") {
+                        Text("Quick Picks", style = MaterialTheme.typography.titleMedium)
+                    }
+                    itemsIndexed(firstSection.tracks.take(12), key = { _, t -> "qp_${t.id}" }) { idx, track ->
+                        StreamTrackRow(
+                            track = track,
+                            isPlaying = track.id == currentTrackId,
+                            onClick = { onPlayTracks(firstSection.tracks, idx, firstSection.title) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StreamCarouselCard(
+    track: AudioTrack,
+    isPlaying: Boolean,
+    onClick: () -> Unit
+) {
+    val accent = Color(track.sourceType.accentArgb)
+    FrostedCard(
+        modifier = Modifier.width(148.dp),
+        tint = if (isPlaying) accent else null,
+        onClick = onClick
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(128.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(accent.copy(alpha = 0.22f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = accent, modifier = Modifier.size(36.dp))
+                if (track.albumArtUri != null) {
+                    AsyncImage(
+                        model = track.albumArtUri,
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(accent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
+                        contentDescription = "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Text(
+                track.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                track.artist,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun StreamTrackRow(
+    track: AudioTrack,
+    isPlaying: Boolean,
+    onClick: () -> Unit
+) {
+    val accent = Color(track.sourceType.accentArgb)
+    FrostedCard(
+        modifier = Modifier.fillMaxWidth(),
+        tint = if (isPlaying) ExpressiveCyan else null,
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(50.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accent.copy(alpha = 0.22f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = accent)
+                if (track.albumArtUri != null) {
+                    AsyncImage(
+                        model = track.albumArtUri,
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    track.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (isPlaying) ExpressiveCyan else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(accent.copy(alpha = 0.2f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            track.sourceType.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent
+                        )
+                    }
                     Text(
-                        text = if (desktopMode) "Desktop Player · No API Login" else "Mobile Player · No API Login",
+                        track.artist,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = {
-                                desktopMode = !desktopMode
-                                webViewRef?.apply {
-                                    settings.userAgentString = if (desktopMode) DESKTOP_UA else MOBILE_UA
-                                    reload()
-                                }
-                                onShowMessage(if (desktopMode) "Switched to Desktop web player" else "Switched to Mobile web player")
-                            },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (desktopMode) Icons.Rounded.DesktopMac else Icons.Rounded.Smartphone,
-                                contentDescription = "Toggle Desktop/Mobile",
-                                tint = Color(selectedService.accentArgb),
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                val currentUrl = webViewRef?.url ?: selectedService.url
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)))
-                                }.onFailure {
-                                    onShowMessage("Could not open external app")
-                                }
-                            },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(Icons.Rounded.OpenInNew, contentDescription = "Open Externally", modifier = Modifier.size(19.dp))
-                        }
-                    }
                 }
             }
-        }
-
-        // Embedded streaming WebView container
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xFF0E0E12))
-        ) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        setBackgroundColor(android.graphics.Color.parseColor("#0E0E12"))
-                        val cookieManager = CookieManager.getInstance()
-                        cookieManager.setAcceptCookie(true)
-                        cookieManager.setAcceptThirdPartyCookies(this, true)
-
-                        settings.apply {
-                            javaScriptEnabled = true
-                            domStorageEnabled = true
-                            databaseEnabled = true
-                            mediaPlaybackRequiresUserGesture = false
-                            useWideViewPort = true
-                            loadWithOverviewMode = true
-                            builtInZoomControls = true
-                            displayZoomControls = false
-                            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                            userAgentString = if (desktopMode) DESKTOP_UA else MOBILE_UA
-                        }
-
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                loadProgress = newProgress
-                                isLoading = newProgress < 100
-                            }
-
-                            override fun onPermissionRequest(request: PermissionRequest?) {
-                                val resources = request?.resources ?: return
-                                val allowed = resources.filter {
-                                    it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID ||
-                                        it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
-                                }.toTypedArray()
-                                if (allowed.isNotEmpty()) {
-                                    request.grant(allowed)
-                                } else {
-                                    request.deny()
-                                }
-                            }
-                        }
-
-                        webViewClient = object : WebViewClient() {
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                isLoading = true
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                isLoading = false
-                            }
-
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): Boolean {
-                                val uri = request?.url ?: return false
-                                val scheme = uri.scheme?.lowercase() ?: return false
-                                // Keep playback inside Bindas Music instead of bouncing to Play Store / external intents
-                                return scheme != "http" && scheme != "https"
-                            }
-                        }
-
-                        loadUrl(selectedService.url)
-                        webViewRef = this
-                    }
-                }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                track.formattedDuration,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-
-            if (isLoading) {
-                LinearProgressIndicator(
-                    progress = { (loadProgress / 100f).coerceIn(0.05f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .align(Alignment.TopCenter),
-                    color = Color(selectedService.accentArgb),
-                    trackColor = Color.Transparent
-                )
-            }
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.apply {
-                stopLoading()
-                destroy()
-            }
-            webViewRef = null
         }
     }
 }
