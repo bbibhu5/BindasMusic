@@ -4,8 +4,18 @@ import android.net.Uri
 
 enum class AudioSourceType(val label: String) {
     LOCAL("Local Library"),
-    RADIO("Live Radio"),
-    PUBLIC_STREAM("Public Stream")
+    WEB_STREAM("Web Stream")
+}
+
+enum class StreamingService(
+    val label: String,
+    val url: String,
+    val accentArgb: Long,
+    val defaultDesktop: Boolean
+) {
+    YOUTUBE_MUSIC("YouTube Music", "https://music.youtube.com", 0xFFFF0033, true),
+    SPOTIFY("Spotify", "https://open.spotify.com", 0xFF1DB954, true),
+    JIOSAAVN("JioSaavn", "https://www.jiosaavn.com", 0xFF2BC5B4, false)
 }
 
 data class AudioTrack(

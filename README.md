@@ -5,11 +5,12 @@
 ## Highlights
 
 - **Local-First Audio Library**: Scans your device's music folders via `MediaStore`, preserving album art, artist, album, duration, and instant search.
+- **Built-in Streaming Hub (No API Login)**: Stream directly from **YouTube Music**, **Spotify**, and **JioSaavn** inside the app's Stream tab with instant service switching, Desktop/Mobile web-player toggle, DRM media playback support, and zero API keys or OAuth setup.
 - **Playlist-as-Code (YAML Mixes)**: Define listening moods as portable `.yaml` configs (`coding`, `walking`, `sleeping`, `workout`, `focus`) with energy curves (`steady`, `ramp_up`, `wind_down`, `wave`), BPM targets, crossfade duration, and no-repeat windows (`no_repeat_minutes: 120`). Saved to `Documents/BindasMusic/mixes/` so you can version or share them in Git.
 - **Generative Endless Mix Engine**: Automatically scores and orders tracks along your YAML energy curve so long sessions morph naturally without repeating a vibe.
 - **Plugin & Source Architecture**:
   - **Local Library Source**: Instant on-device audio indexing.
-  - **Curated Live Radio & Public Streams**: Radio Paradise (Main & Mellow), SomaFM (Groove Salad, Drone Zone, DEF CON), Nightride FM, plus custom MP3/AAC/HLS stream URLs.
+  - **Zero-API Web Streaming**: Embedded YouTube Music, Spotify & JioSaavn web players.
   - **Lyrics & Tag Sidecar Plugin**: Read and edit `.lrc` lyrics and track notes directly in the player.
   - **Offline-First CRDT Sync & Scrobbler Plugin**: Tracks play counts, 1–5 star ratings, and listening history locally with conflict-free JSON state export/import.
 - **Waveform Player + Crossfade**: Media3 ExoPlayer with interactive waveform scrubber, smooth crossfade transitions, playback speed (`0.75x`–`1.5x`), and sleep timer.

@@ -35,7 +35,7 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
@@ -80,7 +80,7 @@ import com.bindasb.music.ui.screens.LibraryScreen
 import com.bindasb.music.ui.screens.MixesScreen
 import com.bindasb.music.ui.screens.PlayerScreen
 import com.bindasb.music.ui.screens.SettingsScreen
-import com.bindasb.music.ui.screens.SourcesScreen
+import com.bindasb.music.ui.screens.StreamingScreen
 import com.bindasb.music.ui.theme.BindasMusicTheme
 import com.bindasb.music.ui.theme.FrostedCard
 import com.bindasb.music.ui.theme.WavefoldBackdrop
@@ -90,7 +90,7 @@ import kotlinx.coroutines.launch
 private enum class MusicTab(val label: String, val icon: ImageVector) {
     LIBRARY("Library", Icons.Rounded.LibraryMusic),
     MIXES("Mixes", Icons.Rounded.AutoAwesome),
-    RADIO("Radio", Icons.Rounded.Radio),
+    STREAM("Stream", Icons.Rounded.PlayCircle),
     SETTINGS("Settings", Icons.Rounded.Settings)
 }
 
@@ -257,27 +257,31 @@ private fun BindasMusicRoot(
                         MusicTab.MIXES -> MixesScreen(
                             mixes = mixes,
                             onStartMix = { mix ->
-                                val pool = tracks.ifEmpty { PluginRegistry.curatedRadioStreams }
-                                val ordered = YamlMixEngine.buildEndlessQueue(mix, pool, controller.recentPlayTimestamps)
-                                controller.playQueue(ordered, 0, mix.name, mix.crossfadeSec, scope)
-                                showMsg("Started ${mix.name} (${ordered.size} tracks)")
-                                playerExpanded = true
+                                if (tracks.isEmpty()) {
+                                    showMsg("Add local songs to /Music to generate mixes, or open the Stream tab")
+                                } else {
+                                    val ordered = YamlMixEngine.buildEndlessQueue(mix, tracks, controller.recentPlayTimestamps)
+                                    controller.playQueue(ordered, 0, mix.name, mix.crossfadeSec, scope)
+                                    showMsg("Started ${mix.name} (${ordered.size} tracks)")
+                                    playerExpanded = true
+                                }
                             },
                             onMixSaved = { scope.launch { mixes = YamlMixEngine.loadAllMixes() } },
                             onShowMessage = ::showMsg
                         )
-                        MusicTab.RADIO -> SourcesScreen(
+                        MusicTab.STREAM -> StreamingScreen(
+                            hasMiniPlayer = controller.currentTrack != null,
+                            onPauseLocalPlayback = {
+                                if (controller.isPlaying) controller.togglePlayPause()
+                            },
+                            onShowMessage = ::showMsg
+                        )
+                        MusicTab.SETTINGS -> SettingsScreen(
+                            settings = settings,
                             plugins = plugins,
                             onTogglePlugin = { id, enabled ->
                                 plugins = plugins.map { if (it.id == id) it.copy(enabled = enabled) else it }
                             },
-                            onPlayStream = { stream ->
-                                controller.playQueue(listOf(stream), 0, stream.title, 0, scope)
-                                showMsg("Streaming ${stream.title}")
-                            }
-                        )
-                        MusicTab.SETTINGS -> SettingsScreen(
-                            settings = settings,
                             onUpdateSettings = onUpdateSettings,
                             onExportSync = {
                                 scope.launch {

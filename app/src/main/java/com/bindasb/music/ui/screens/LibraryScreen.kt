@@ -159,7 +159,7 @@ fun LibraryScreen(
             item {
                 Spacer(Modifier.height(24.dp))
                 Text(
-                    "No local audio tracks found yet. Add songs to /Music or open Radio & Plugins to stream live.",
+                    "No local audio tracks found yet. Add songs to /Music or open the Stream tab for YouTube Music, Spotify, or JioSaavn.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

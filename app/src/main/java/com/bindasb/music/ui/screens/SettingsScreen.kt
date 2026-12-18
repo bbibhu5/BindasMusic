@@ -1,15 +1,23 @@
 package com.bindasb.music.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -18,16 +26,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.bindasb.music.data.LocalRemoteServer
 import com.bindasb.music.data.MusicSettings
 import com.bindasb.music.data.ThemeMode
+import com.bindasb.music.model.WavefoldPlugin
 import com.bindasb.music.ui.theme.ExpressiveCyan
+import com.bindasb.music.ui.theme.ExpressiveEmerald
+import com.bindasb.music.ui.theme.ExpressiveViolet
 import com.bindasb.music.ui.theme.FrostedCard
 
 @Composable
 fun SettingsScreen(
     settings: MusicSettings,
+    plugins: List<WavefoldPlugin>,
+    onTogglePlugin: (String, Boolean) -> Unit,
     onUpdateSettings: ((MusicSettings) -> MusicSettings) -> Unit,
     onExportSync: () -> Unit
 ) {
@@ -40,7 +54,7 @@ fun SettingsScreen(
     ) {
         item {
             Text("Settings", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground)
-            Text("Theme, Audio Engine & Remote Control", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Theme, Audio Engine, Plugins & Remote Control", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         item {
@@ -117,12 +131,38 @@ fun SettingsScreen(
         }
 
         item {
+            Text("Wavefold Plugins", style = MaterialTheme.typography.titleMedium)
+        }
+
+        items(plugins, key = { it.id }) { plugin ->
+            FrostedCard(modifier = Modifier.fillMaxWidth(), tint = if (plugin.enabled) ExpressiveEmerald else null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(ExpressiveViolet.copy(alpha = 0.22f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Extension, contentDescription = null, tint = ExpressiveViolet)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(plugin.name, style = MaterialTheme.typography.titleMedium)
+                        Text("${plugin.category} · ${plugin.description}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = plugin.enabled, onCheckedChange = { onTogglePlugin(plugin.id, it) })
+                }
+            }
+        }
+
+        item {
             FrostedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Bindas Music v1.0.0", style = MaterialTheme.typography.titleLarge)
+                    Text("Bindas Music v1.1.0", style = MaterialTheme.typography.titleLarge)
                     Text("Created by Bhupati Sahu (Bindas B)", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                     Text(
-                        "Wavefold Engine: local-first music player with Playlist-as-Code YAML mixes, live radio & plugin architecture, waveform scrubber, LRC lyrics editor, and offline CRDT sync.",
+                        "Wavefold Engine: local-first music player with Playlist-as-Code YAML mixes, built-in YouTube Music / Spotify / JioSaavn streaming (no API login), waveform scrubber, LRC lyrics editor, and offline CRDT sync.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
