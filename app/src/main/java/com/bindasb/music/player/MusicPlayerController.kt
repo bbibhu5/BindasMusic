@@ -20,13 +20,18 @@ import com.bindasb.music.data.StreamResolverService
 import com.bindasb.music.model.AudioTrack
 import com.bindasb.music.model.StreamQuality
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class MusicPlayerController(context: Context) {
     private val appContext = context.applicationContext
+    private val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext)
         .setAudioAttributes(
@@ -85,6 +90,7 @@ class MusicPlayerController(context: Context) {
         get() = queue.getOrNull(currentIndex)
 
     private var boundScope: CoroutineScope? = null
+    private var progressLoopJob: Job? = null
     private var resolveJob: Job? = null
     private var crossfadeJob: Job? = null
     private var sleepTimerJob: Job? = null
@@ -92,9 +98,17 @@ class MusicPlayerController(context: Context) {
     private var smartReplaceAttemptedTrackId: String? = null
     private var statusCallback: ((String) -> Unit)? = null
 
+    private fun activeWorkScope(preferred: CoroutineScope? = null): CoroutineScope {
+        if (preferred != null && preferred.isActive) return preferred
+        val bound = boundScope
+        if (bound != null && bound.isActive) return bound
+        return controllerScope
+    }
+
     init {
         PlaybackBridge.controller = this
         audioEffects.attachToSession(exoPlayer.audioSessionId)
+        startProgressLoop()
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -139,7 +153,7 @@ class MusicPlayerController(context: Context) {
                 if (track.isRemote && smartReplaceAttemptedTrackId != track.id) {
                     smartReplaceAttemptedTrackId = track.id
                     statusCallback?.invoke("Stream hiccup — running SmartReplace...")
-                    playAt(currentIndex, lastCrossfadeSec, boundScope, forceSmartReplace = true)
+                    playAt(currentIndex, lastCrossfadeSec, activeWorkScope(), forceSmartReplace = true)
                 } else {
                     isResolving = false
                     statusCallback?.invoke("Unable to play ${track.title}")
@@ -148,11 +162,10 @@ class MusicPlayerController(context: Context) {
         })
     }
 
-    fun attachScope(scope: CoroutineScope, onStatus: (String) -> Unit) {
-        boundScope = scope
-        statusCallback = onStatus
-        scope.launch {
-            while (true) {
+    private fun startProgressLoop() {
+        if (progressLoopJob?.isActive == true) return
+        progressLoopJob = controllerScope.launch {
+            while (isActive) {
                 if (exoPlayer.isPlaying) {
                     positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                     val d = exoPlayer.duration
@@ -161,6 +174,19 @@ class MusicPlayerController(context: Context) {
                 delay(350L)
             }
         }
+    }
+
+    fun attachScope(scope: CoroutineScope, onStatus: (String) -> Unit) {
+        boundScope = scope
+        statusCallback = onStatus
+        startProgressLoop()
+    }
+
+    fun ensureScope(scope: CoroutineScope) {
+        if (boundScope == null || boundScope?.isActive == false) {
+            boundScope = scope
+        }
+        startProgressLoop()
     }
 
     fun playQueue(
@@ -174,12 +200,12 @@ class MusicPlayerController(context: Context) {
         queue = tracks
         activeMixName = mixLabel
         lastCrossfadeSec = crossfadeSec
-        playAt(startIndex.coerceIn(0, tracks.lastIndex), crossfadeSec, scope ?: boundScope, forceSmartReplace = false)
+        playAt(startIndex.coerceIn(0, tracks.lastIndex), crossfadeSec, activeWorkScope(scope), forceSmartReplace = false)
     }
 
     fun addPlayNext(track: AudioTrack) {
         if (queue.isEmpty() || currentIndex < 0) {
-            playQueue(listOf(track), 0, track.sourceType.label, lastCrossfadeSec, boundScope)
+            playQueue(listOf(track), 0, track.sourceType.label, lastCrossfadeSec, activeWorkScope())
             return
         }
         val mutable = queue.toMutableList()
@@ -198,7 +224,7 @@ class MusicPlayerController(context: Context) {
 
     fun jumpToQueueIndex(index: Int) {
         if (index in queue.indices) {
-            playAt(index, lastCrossfadeSec, boundScope, forceSmartReplace = false)
+            playAt(index, lastCrossfadeSec, activeWorkScope(), forceSmartReplace = false)
         }
     }
 
@@ -221,14 +247,15 @@ class MusicPlayerController(context: Context) {
         resolveJob?.cancel()
         crossfadeJob?.cancel()
 
+        val activeScope = activeWorkScope(scope)
+
         if (!target.isRemote) {
             isResolving = false
-            startMediaUri(target.uri, crossfadeSec, scope)
+            startMediaUri(target.uri, crossfadeSec, activeScope)
             MusicPlaybackService.syncNotification(appContext)
             return
         }
 
-        val activeScope = scope ?: boundScope ?: return
         isResolving = true
         exoPlayer.pause()
         MusicPlaybackService.syncNotification(appContext)
@@ -359,7 +386,7 @@ class MusicPlayerController(context: Context) {
             statusCallback?.invoke("Sleep timer turned off")
             return
         }
-        val activeScope = boundScope ?: return
+        val activeScope = activeWorkScope()
         sleepTimerRemainingMs = minutes * 60_000L
         statusCallback?.invoke("Sleep timer set for $minutes min")
         sleepTimerJob = activeScope.launch {
@@ -402,9 +429,11 @@ class MusicPlayerController(context: Context) {
     }
 
     fun release() {
+        progressLoopJob?.cancel()
         resolveJob?.cancel()
         crossfadeJob?.cancel()
         sleepTimerJob?.cancel()
+        controllerScope.cancel()
         audioEffects.release()
         if (PlaybackBridge.controller === this) {
             PlaybackBridge.controller = null

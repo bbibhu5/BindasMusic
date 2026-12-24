@@ -84,7 +84,7 @@ import com.bindasb.music.data.YamlMixEngine
 import com.bindasb.music.model.AudioTrack
 import com.bindasb.music.model.StreamHomeSection
 import com.bindasb.music.model.YamlMixConfig
-import com.bindasb.music.player.MusicPlayerController
+import com.bindasb.music.player.PlaybackBridge
 import com.bindasb.music.ui.screens.LibraryScreen
 import com.bindasb.music.ui.screens.MixesScreen
 import com.bindasb.music.ui.screens.PlayerScreen
@@ -134,7 +134,7 @@ private fun BindasMusicRoot(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val controller = remember { MusicPlayerController(context) }
+    val controller = remember { PlaybackBridge.getOrCreate(context) }
     val remoteServer = remember {
         LocalRemoteServer { path ->
             scope.launch(Dispatchers.Main) {
@@ -258,7 +258,6 @@ private fun BindasMusicRoot(
         controller.attachScope(scope, ::showMsg)
         onDispose {
             remoteServer.stop()
-            controller.release()
         }
     }
 

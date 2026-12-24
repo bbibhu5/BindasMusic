@@ -2,9 +2,9 @@
 
 # 🎧 Bindas Music
 
-### Stream-first, ad-free Android music player with local playback, live synced lyrics & offline downloads.
+### Stream-first, ad-free Android music player with Android Auto, local playback, live synced lyrics & offline downloads.
 
-[![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](../../releases)
+[![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B%20%E2%80%A2%20Android%20Auto-3DDC84?style=for-the-badge&logo=android&logoColor=white)](../../releases)
 [![Design](https://img.shields.io/badge/Design-Material%203%20Expressive-6366F1?style=for-the-badge&logo=materialdesign&logoColor=white)](../../releases)
 [![Ad-Free](https://img.shields.io/badge/Streaming-Zero%20Ads%20%E2%80%A2%20No%20Login-2BC5B4?style=for-the-badge)](../../releases)
 [![Release](https://img.shields.io/github/v/release/bbibhu5/BindasMusic?style=for-the-badge&color=EC4899&label=Latest%20APK)](../../releases)
@@ -20,7 +20,7 @@
 
 ## ✨ What is Bindas Music?
 
-**Bindas Music** brings online music streaming and your personal offline library together in one fast, distraction-free Android app. Built with frosted zero-border Material 3 Expressive surfaces, a floating blurred dock, and dynamic Monet theming, it lets you discover, stream, like, and download music instantly—with no ads, no accounts, and no API setup.
+**Bindas Music** brings online music streaming, Android Auto in-car playback, and your personal offline library together in one fast, distraction-free Android app. Built with frosted zero-border Material 3 Expressive surfaces, a floating blurred dock, and dynamic Monet theming, it lets you discover, stream, like, and download music instantly—with no ads, no accounts, and no API setup.
 
 ---
 
@@ -42,6 +42,11 @@
 - **Sound Studio (EQ · 3D · Gain)** — 5-band graphic equalizer with 7 presets, **3D Surround**, **Bass Boost**, **Sound Gain (+15 dB)**, **3D Room Reverb**, **Pitch Shift**, **Speed (`0.5x–2.0x`)**, and **Skip Silence**.
 - **Waveform Scrubber & Ratings** — Tap-to-seek waveform bar, smooth crossfade (`0–8s`), shuffle, repeat, and 1–5 star ratings.
 
+### 🚗 Android Auto
+- **Automatic Car Detection** — Appears directly in your car's Android Auto media launcher when connected via USB or wireless.
+- **4-Tab Car Browsing** — Browse **Trending**, **Categories** (all 7 streaming charts), **Liked Songs**, and **Local** downloads right on the dashboard screen.
+- **Steering-Wheel & Voice Control** — Full play/pause/skip/seek controls plus Google Assistant voice search (*"Play [song] on Bindas Music"*), even when the phone screen is off.
+
 ### ❤️ Likes, Downloads & Local Library
 - **Persistent Liked Songs** — Heart any online or local track to save it permanently across restarts, accessible from both **Stream** and **Local**.
 - **One-Tap Offline Downloads** — Save streaming tracks straight to `Music/BindasMusic/` so they play offline and appear automatically in your **Local** library.
@@ -61,7 +66,7 @@
 | **Stream** | Home screen with search, 7 music categories, **View All**, **Liked Songs**, and instant playback |
 | **Local** | On-device music library, **Liked Songs** filter, shuffle, and downloaded tracks |
 | **Mixes** | Activity-based endless mood mixes with customizable flow and crossfade |
-| **Settings** | Stream quality, crossfade, themes, Monet colors, plugin toggles, and remote control |
+| **Settings** | Sound Studio, Sleep Timer, stream quality, crossfade, themes, Monet colors, and plugins |
 
 ---
 
