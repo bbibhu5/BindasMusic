@@ -1,0 +1,9 @@
+name: Morning Walk Groove
+activity: walking
+energy_curve: ramp_up
+bpm_min: 100
+bpm_max: 132
+no_repeat_minutes: 90
+crossfade_sec: 3
+include_keywords: indie, groove, pop, funk, upbeat
+exclude_keywords: drone, sleep

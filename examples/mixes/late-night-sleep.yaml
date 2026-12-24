@@ -1,0 +1,9 @@
+name: Late Night Wind-Down
+activity: sleeping
+energy_curve: wind_down
+bpm_min: 55
+bpm_max: 85
+no_repeat_minutes: 180
+crossfade_sec: 6
+include_keywords: sleep, piano, drone, rain, soft, acoustic
+exclude_keywords: metal, workout, remix

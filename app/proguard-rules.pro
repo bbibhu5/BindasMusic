@@ -1,0 +1,3 @@
+-dontwarn **
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keep class com.bindasb.music.model.** { *; }

@@ -1,0 +1,9 @@
+name: Deep Coding Flow
+activity: coding
+energy_curve: wave
+bpm_min: 85
+bpm_max: 122
+no_repeat_minutes: 120
+crossfade_sec: 4
+include_keywords: ambient, synth, lofi, instrumental, chill
+exclude_keywords: live, speech, podcast
